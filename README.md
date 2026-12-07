@@ -1,6 +1,6 @@
 # League Remote
 
-Control the League of Legends client on your PC from your phone: queue, accept, ban/pick, spells, runes.
+Control the League of Legends client on your PC from your phone: queue, invite friends, accept, ban/pick (incl. ARAM: Mayhem cards, bench, rerolls, trades, skins), spells, runes, and see your end-of-game results.
 
 ```
 League client  <-- local API -->  connector (your PC)  <-- wss -->  relay (server)  <-- wss -->  phone

@@ -3,7 +3,7 @@
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { FakeLcu, aramSession, champSelectSession, eogBlock } from './fake-lcu.ts';
+import { FakeLcu, aramSession, champSelectSession, eogBlock, mayhemSession } from './fake-lcu.ts';
 import { champSelectView } from '../src/views.ts';
 import { GameData } from '../src/gamedata.ts';
 import { LcuClient, LcuError } from '../src/lcu.ts';
@@ -199,7 +199,7 @@ test('ARAM: bench swap, reroll, trades and skins', async () => {
   const view = (await champSelectView(fake.session, new GameData(new LcuClient(fake.creds))))!;
   assert.equal(view.myTurn, null);
   assert.deepEqual(view.aram, {
-    bench: [{ id: 157, name: 'Yasuo' }, { id: 412, name: 'Thresh' }, { id: 777, name: 'Yone' }], rerolls: 1, canReroll: true,
+    bench: [{ id: 157, name: 'Yasuo' }, { id: 412, name: 'Thresh' }, { id: 777, name: 'Yone' }], rerolls: 1, canReroll: true, choosing: false,
   });
   assert.deepEqual(view.trades, [{ cellId: 0, state: 'available' }, { cellId: 1, state: 'received' }]);
   assert.equal(view.myTeam.find((m) => m.cellId === 4)?.skinId, 254000);
@@ -268,6 +268,51 @@ test('end of game: results without account ids, play again, home, reconnect', as
   fake.phase = 'Reconnect';
   await cmds.run({ type: 'reconnect' });
   assert.equal(fake.phase, 'InProgress');
+});
+
+test('Mayhem: pick one of the offered cards', async () => {
+  fake.phase = 'ChampSelect';
+  fake.session = mayhemSession();
+  fake.subset = [254, 37]; // Vi or Sona
+  const view = (await champSelectView(fake.session, new GameData(new LcuClient(fake.creds))))!;
+  assert.equal(view.aram?.choosing, true);
+  assert.deepEqual(await cmds.run({ type: 'pickChoices' }), [{ id: 254, name: 'Vi' }, { id: 37, name: 'Sona' }]);
+
+  // only the cards count, even champions you own elsewhere
+  await assert.rejects(cmds.run({ type: 'pick', champion: 'wukong', lock: true }), /can't be picked/);
+  await cmds.run({ type: 'pick', champion: 254, lock: true });
+  assert.equal(fake.me()?.championId, 254);
+  assert.deepEqual(await cmds.run({ type: 'pickChoices' }), [], 'cards are gone once chosen');
+  const after = (await champSelectView(fake.session, new GameData(new LcuClient(fake.creds))))!;
+  assert.equal(after.aram?.choosing, false);
+});
+
+test('friends: list without account ids, invite by key in a lobby', async () => {
+  const list = (await cmds.run({ type: 'listFriends' })) as any[];
+  assert.ok(!JSON.stringify(list).includes('SECRET'), 'no puuids, pids or notes');
+  assert.ok(!JSON.stringify(list).includes('100'), 'no summoner ids');
+  assert.deepEqual(list.map((f) => [f.name, f.status, f.canInvite]), [
+    ['Aspent', 'online', true],
+    ['Afk Andy', 'away', true],
+    ['Busy Bee', 'in-game', false],
+    ['Phone Guy', 'mobile', false],
+    ['Zed Main', 'offline', false],
+  ]);
+  const aspent = list[0];
+  assert.match(aspent.key, /^[0-9a-f]{16}$/);
+
+  await assert.rejects(cmds.run({ type: 'invite', friend: aspent.key }), /Can't invite friends now/);
+  await cmds.run({ type: 'createLobby', queue: 'mayhem' });
+  await cmds.run({ type: 'invite', friend: aspent.key });
+  assert.deepEqual(fake.requests.at(-1), { method: 'POST', path: '/lol-lobby/v2/lobby/invitations', body: [{ toSummonerId: 1002 }] });
+  assert.equal(((await cmds.run({ type: 'listFriends' })) as any[])[0].invited, true);
+
+  await assert.rejects(cmds.run({ type: 'invite', friend: list[2].key }), /isn't online in League/);
+  await assert.rejects(cmds.run({ type: 'invite', friend: '0123456789abcdef' }), /not on your friend list/);
+  await assert.rejects(cmds.run({ type: 'invite', friend: '1002' }), /must be a key/);
+  // keys differ between runs, so they can't be used as a stable account id
+  const other = new Commands(new LcuClient(fake.creds));
+  assert.notEqual(((await other.run({ type: 'listFriends' })) as any[])[0].key, aspent.key);
 });
 
 test('draft modes have no bench: ARAM commands refuse', async () => {

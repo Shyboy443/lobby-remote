@@ -64,7 +64,7 @@ export interface ChampSelectView {
   theirTeam: { cellId: number; position: string; championId: number; champion: string }[];
   bans: { mine: string[]; theirs: string[] };
   /** Random modes (ARAM, ARAM: Mayhem): the shared bench and rerolls; null in draft modes. */
-  aram: { bench: { id: number; name: string }[]; rerolls: number; canReroll: boolean } | null;
+  aram: { bench: { id: number; name: string }[]; rerolls: number; canReroll: boolean; choosing: boolean } | null;
   /** Trades with teammates that can be offered or answered (state: available, sent, received). */
   trades: { cellId: number; state: 'available' | 'sent' | 'received' }[];
   canChooseSkin: boolean;
@@ -108,8 +108,10 @@ export async function champSelectView(raw: unknown, data: GameData): Promise<Cha
       mine: await Promise.all((s.bans?.myTeamBans ?? []).filter((id) => id > 0).map(name)),
       theirs: await Promise.all((s.bans?.theirTeamBans ?? []).filter((id) => id > 0).map(name)),
     },
-    aram: s.benchEnabled
+    aram: s.benchEnabled || s.allowSubsetChampionPicks
       ? {
+          // Mayhem: the player picks one of the offered cards (ask "pickChoices" for them)
+          choosing: Boolean(s.allowSubsetChampionPicks) && myTurn === 'pick',
           bench: await Promise.all(benchIds(s).map(async (id) => ({ id, name: await name(id) }))),
           rerolls: Math.max(0, Number(s.rerollsRemaining) || 0),
           canReroll: Boolean(s.allowRerolling) && Number(s.rerollsRemaining) > 0,

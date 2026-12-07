@@ -2,7 +2,7 @@
 // Fills the screen: the teams and grid scroll, the action bar stays at the bottom.
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Animated, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { Animated, Image, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import {
   Button, C, CLASS_ICON, ErrorText, FadeIn, Icon, Pressy, ROLE_ICON, Shade, Thumb, glow, s, useAction, useEnter, useLoop, useNow,
 } from '../ui.tsx';
@@ -152,6 +152,50 @@ function Bench({ bench, onSwap, busyId, width }: { bench: { id: number; name: st
 }
 
 /** Your owned skins for the champion you have; tap to wear one. */
+/** Mayhem: the few champions offered to you, as big cards (like the client's "Pick your champion"). */
+function ChoiceCards({ cards, info, selectedId, onPick, width }: {
+  cards: { id: number; name: string }[]; info: Map<number, ChampInfo>; selectedId: number | null; onPick: (c: { id: number; name: string }) => void; width: number;
+}) {
+  const gap = 12;
+  const w = Math.floor((Math.min(width, 640) - 32 - gap * (cards.length - 1)) / Math.max(1, cards.length));
+  const h = Math.min(260, Math.round(w * 1.45));
+  return (
+    <View style={{ flexDirection: 'row', gap, justifyContent: 'center' }}>
+      {cards.map((c, i) => {
+        const ch = info.get(c.id);
+        const on = selectedId === c.id;
+        const cls = ch?.roles?.[0];
+        return (
+          <FadeIn key={c.id} delay={80 + i * 110} y={30} scale={0.8}>
+            <Pressy
+              onPress={() => onPick(c)}
+              sound="hover"
+              scaleTo={0.94}
+              accessibilityLabel={`Choose ${c.name}`}
+              accessibilityState={{ selected: on }}
+              style={[
+                { width: w, height: h, borderRadius: 18, overflow: 'hidden', borderWidth: on ? 3 : 2, borderColor: on ? C.mint : C.gold, backgroundColor: C.cardHi },
+                on ? glow(C.mint, 22, '88') : glow(C.gold, 10, '33'),
+                on ? { transform: [{ translateY: -6 }] } : null,
+              ]}
+            >
+              <Image source={{ uri: championSplash(ch?.alias) ?? championIcon(c.id) ?? undefined }} style={StyleSheet.absoluteFill} resizeMode="cover" />
+              <Shade from={0.35} to={0.97} />
+              <View style={{ flex: 1, justifyContent: 'flex-end', alignItems: 'center', padding: 12, gap: 6 }}>
+                {cls && CLASS_ICON[cls] ? <Icon source={CLASS_ICON[cls]} size={28} color={on ? C.mint : C.gold} /> : null}
+                <Text style={{ color: C.text, fontSize: 18, fontWeight: '900', letterSpacing: 1.5, textTransform: 'uppercase', textAlign: 'center' }} numberOfLines={1}>
+                  {c.name}
+                </Text>
+                {on ? <Text style={[s.label, { color: C.mint, fontSize: 10 }]}>Selected</Text> : null}
+              </View>
+            </Pressy>
+          </FadeIn>
+        );
+      })}
+    </View>
+  );
+}
+
 function SkinCarousel({ skins, selected, onPick }: { skins: Skin[]; selected: number; onPick: (s: Skin) => void }) {
   return (
     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10, paddingRight: 8 }}>
@@ -197,7 +241,7 @@ function BanRow({ names, byName, color }: { names: string[]; byName: Map<string,
 
 // ---- sheets ------------------------------------------------------------------------------------
 
-function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
+export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
   const v = useEnter(0);
   const { height } = useWindowDimensions();
   return (
@@ -431,6 +475,29 @@ export function ChampSelectView({ state, remote }: { state: AppState; remote: Re
       if (action === 'accept') play('lockIn');
     });
 
+  // Mayhem: while you choose, the client offers a few champions as cards
+  const choosing = mode === 'pick' && !!aram?.choosing;
+  const [cards, setCards] = useState<{ id: number; name: string }[]>([]);
+  useEffect(() => {
+    if (!choosing) return;
+    let live = true;
+    let tries = 0;
+    const ask = () =>
+      void remote.run<{ id: number; name: string }[]>({ type: 'pickChoices' }).then(
+        (k) => {
+          if (!live) return;
+          setCards(k);
+          // the cards can arrive a moment after the turn starts
+          if (!k.length && ++tries < 5) setTimeout(ask, 700);
+        },
+        () => {},
+      );
+    ask();
+    return () => {
+      live = false;
+    };
+  }, [choosing]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const [champs, setChamps] = useState<Champ[] | null>(null);
   const [spells, setSpells] = useState<Spell[]>([]);
   const [query, setQuery] = useState('');
@@ -490,7 +557,11 @@ export function ChampSelectView({ state, remote }: { state: AppState; remote: Re
   }, [champs, query, mode, cls, info]);
 
   // nothing tapped yet: use the champion already hovered (on the PC or before the app reopened)
-  const target = selected ?? (mode === 'pick' && me?.hoverId ? champs?.find((c) => c.id === me.hoverId && c.pickable) ?? null : null);
+  const hovered = mode === 'pick' && me?.hoverId ? me.hoverId : 0;
+  const target = selected
+    ?? (choosing
+      ? (cards.find((c) => c.id === hovered) ? { ...cards.find((c) => c.id === hovered)!, pickable: true, bannable: false } : null)
+      : hovered ? champs?.find((c) => c.id === hovered && c.pickable) ?? null : null);
 
   const choose = (c: Champ) => {
     setSelected(c);
@@ -519,7 +590,7 @@ export function ChampSelectView({ state, remote }: { state: AppState; remote: Re
             <View style={[s.row, { justifyContent: 'space-between' }]}>
               <View style={{ flex: 1 }}>
                 <Text style={[s.display, { fontSize: 20, color }]}>{banner}</Text>
-                <Text style={s.muted}>{aram ? 'Swap from the bench, reroll or trade' : phaseName}</Text>
+                <Text style={s.muted}>{choosing ? 'Choose one of the offered champions' : aram ? 'Swap from the bench, reroll or trade' : phaseName}</Text>
               </View>
               <Animated.Text
                 style={[
@@ -551,6 +622,16 @@ export function ChampSelectView({ state, remote }: { state: AppState; remote: Re
         ) : null}
 
         <ErrorText text={aramAct.error} />
+
+        {choosing ? (
+          <View style={{ gap: 10 }}>
+            {cards.length ? (
+              <ChoiceCards cards={cards} info={info} width={width} selectedId={target?.id ?? null} onPick={(c) => choose({ ...c, pickable: true, bannable: false })} />
+            ) : (
+              <Text style={s.muted}>Getting your champion choices…</Text>
+            )}
+          </View>
+        ) : null}
 
         {aram ? (
           <FadeIn delay={60} style={{ gap: 10 }}>
@@ -625,7 +706,7 @@ export function ChampSelectView({ state, remote }: { state: AppState; remote: Re
         ) : null}
 
         {/* champion grid */}
-        {mode ? (
+        {mode && !choosing ? (
           <FadeIn key={`grid-${mode}`} delay={60} style={{ gap: 10 }}>
             <View style={[s.row, { backgroundColor: C.card, borderColor: C.border, borderWidth: 1, borderRadius: 14, paddingHorizontal: 12 }]}>
               <Text style={{ color: C.muted, fontSize: 16 }}>⌕</Text>

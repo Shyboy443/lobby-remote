@@ -1,6 +1,6 @@
 // A pretend League client for working on the phone app without a real game.
 // It writes a lockfile for the connector and changes phase when you type:
-//   none | lobby | search | ready | champ | pick | aram | offer | game | reconnect | stats | win | lose | quit
+//   none | lobby | search | ready | champ | pick | aram | mayhem | offer | game | reconnect | stats | win | lose | quit
 //
 //   node scripts/demo-client.ts            (prints the lockfile path)
 //   LEAGUE_LOCKFILE=<that path> node src/cli.ts serve --relay ws://localhost:8787/ws
@@ -11,7 +11,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { FakeLcu, aramSession, champSelectSession, eogBlock } from '../test/fake-lcu.ts';
+import { FakeLcu, aramSession, champSelectSession, eogBlock, mayhemSession } from '../test/fake-lcu.ts';
 
 const fake = new FakeLcu();
 await fake.listen();
@@ -19,7 +19,7 @@ const lockfile = path.join(os.tmpdir(), `league-remote-demo-${process.pid}.lockf
 fs.writeFileSync(lockfile, `LeagueClient:${process.pid}:${fake.port}:${fake.password}:http`);
 console.log(`demo client on port ${fake.port}`);
 console.log(`LEAGUE_LOCKFILE=${lockfile}`);
-console.log('type: none | lobby | search | ready | champ | pick | aram | offer | game | reconnect | stats | win | lose | quit');
+console.log('type: none | lobby | search | ready | champ | pick | aram | mayhem | offer | game | reconnect | stats | win | lose | quit');
 
 let shownPhase = fake.phase;
 const pushPhase = () => {
@@ -111,6 +111,14 @@ function setPhase(word: string): void {
       fake.session = aramSession();
       if (fake.lobby) (fake.lobby as { gameConfig: { queueId: number } }).gameConfig.queueId = 2400;
       break;
+    case 'mayhem':
+      // ARAM: Mayhem as on the live client: pick one of two cards, bench on top
+      fake.phase = 'ChampSelect';
+      fake.gameMode = 'KIWI';
+      fake.session = mayhemSession();
+      fake.subset = [40, 34];
+      if (fake.lobby) (fake.lobby as { gameConfig: { queueId: number } }).gameConfig.queueId = 2400;
+      break;
     case 'offer': {
       // a teammate offers you a trade
       const t = fake.session?.trades?.find((x) => x.cellId === 1);
@@ -138,7 +146,7 @@ function setPhase(word: string): void {
       });
       return;
     default:
-      return console.log('type: none | lobby | search | ready | champ | pick | aram | offer | game | reconnect | stats | win | lose | quit');
+      return console.log('type: none | lobby | search | ready | champ | pick | aram | mayhem | offer | game | reconnect | stats | win | lose | quit');
   }
   pushPhase();
   syncChampSelect();

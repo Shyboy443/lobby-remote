@@ -42,6 +42,7 @@ export interface ChampSelectSession {
   rerollsRemaining?: number;
   trades?: ChampSelectTrade[];
   allowSkinSelection?: boolean;
+  allowSubsetChampionPicks?: boolean; // Mayhem: choose one of a few offered champions
 }
 
 /** Champion ids on the shared bench (empty when the mode has no bench). */

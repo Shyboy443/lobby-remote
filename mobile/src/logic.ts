@@ -20,7 +20,7 @@ export interface ChampSelectView {
   theirTeam: TeamMember[];
   bans: { mine: string[]; theirs: string[] };
   /** Random modes (ARAM, ARAM: Mayhem): shared bench and rerolls; null or missing in draft. */
-  aram?: { bench: { id: number; name: string }[]; rerolls: number; canReroll: boolean } | null;
+  aram?: { bench: { id: number; name: string }[]; rerolls: number; canReroll: boolean; choosing?: boolean } | null;
   trades?: { cellId: number; state: 'available' | 'sent' | 'received' }[];
   canChooseSkin?: boolean;
 }

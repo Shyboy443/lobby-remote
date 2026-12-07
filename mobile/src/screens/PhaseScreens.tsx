@@ -9,6 +9,7 @@ import {
 import { QUEUES, ROLES, formatSeconds, queueInfo, queueName, roleLabel, type AppState, type QueueInfo } from '../logic.ts';
 import { play } from '../sound.ts';
 import type { Remote } from '../useRemote.ts';
+import { InviteSheet } from './InviteSheet.tsx';
 
 const artFor = (q: QueueInfo | undefined) => ART[q?.art ?? 'rift'];
 const ringArtFor = (q: QueueInfo | undefined) => (q?.art === 'aram' ? ART.ringAram : ART.ringRift);
@@ -176,6 +177,7 @@ export function LobbyView({ state, remote }: { state: AppState; remote: Remote }
   const second = roleKey(lobby?.myRoles.second, 'fill');
   const hasRoles = !lobby?.isCustom && q?.roles !== false;
   const members = lobby?.members ?? 1;
+  const [inviting, setInviting] = useState(false);
 
   return (
     <View style={{ gap: 16 }}>
@@ -200,6 +202,16 @@ export function LobbyView({ state, remote }: { state: AppState; remote: Remote }
               <Text style={[s.muted, { marginLeft: 6 }]}>{members} player{members === 1 ? '' : 's'}</Text>
             </View>
           </View>
+          {members < 5 ? (
+            <Pressy
+              onPress={() => setInviting(true)}
+              sound="select"
+              accessibilityLabel="Invite friends"
+              style={[s.row, { position: 'absolute', top: 12, right: 12, gap: 6, paddingHorizontal: 12, paddingVertical: 7, borderRadius: 999, borderWidth: 1, borderColor: q?.accent ?? C.mint, backgroundColor: 'rgba(7,11,20,0.55)' }]}
+            >
+              <Text style={{ color: q?.accent ?? C.mint, fontWeight: '900', fontSize: 13 }}>+ Invite</Text>
+            </Pressy>
+          ) : null}
         </View>
       </FadeIn>
 
@@ -231,6 +243,7 @@ export function LobbyView({ state, remote }: { state: AppState; remote: Remote }
           <Button title="Leave lobby" kind="ghost" sound="cancel" onPress={() => go(() => remote.run({ type: 'leaveLobby' }))} />
         </View>
       </FadeIn>
+      {inviting ? <InviteSheet remote={remote} onClose={() => setInviting(false)} /> : null}
     </View>
   );
 }

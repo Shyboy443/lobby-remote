@@ -24,6 +24,8 @@ export const CHAMPIONS = [
   { id: 99, name: 'Lux', alias: 'Lux' },
   { id: 37, name: 'Sona', alias: 'Sona' },
   { id: 254, name: 'Vi', alias: 'Vi' },
+  { id: 40, name: 'Janna', alias: 'Janna' },
+  { id: 34, name: 'Anivia', alias: 'Anivia' },
 ];
 
 // Shaped like the live client: one name can appear several times for different modes.
@@ -86,6 +88,36 @@ export function aramSession(): ChampSelectSession {
   };
 }
 
+/** ARAM: Mayhem as seen live (2026-12-08): pick one of the offered cards, bench on top, simultaneous picks. */
+export function mayhemSession(): ChampSelectSession {
+  const s = aramSession();
+  s.allowSubsetChampionPicks = true;
+  s.allowRerolling = true;
+  s.rerollsRemaining = 0;
+  s.trades = [];
+  s.myTeam = s.myTeam.map((p) => ({ ...p, championId: p.cellId === 4 ? 0 : p.championId, selectedSkinId: 0 }));
+  s.actions = [[
+    { id: 4, actorCellId: 4, championId: 0, completed: false, isInProgress: true, type: 'pick' },
+    { id: 0, actorCellId: 0, championId: 99, completed: true, isInProgress: false, type: 'pick' },
+  ]];
+  return s;
+}
+
+/** Friends as /lol-chat/v1/friends sends them (trimmed; ids are what must stay on the PC). */
+export function friendList(): Record<string, unknown>[] {
+  const f = (name: string, summonerId: number, availability: string, gameStatus = 'outOfGame', product = 'league_of_legends') => ({
+    gameName: name, gameTag: 'EUW', summonerId, puuid: `SECRET-PUUID-${name}`, pid: `SECRET-PID-${name}`,
+    icon: 29, availability, product, lol: { gameStatus }, note: 'SECRET-NOTE',
+  });
+  return [
+    f('Zed Main', 1001, 'offline', ''),
+    f('Aspent', 1002, 'chat'),
+    f('Busy Bee', 1003, 'chat', 'inGame'),
+    f('Phone Guy', 1004, 'mobile', ''),
+    f('Afk Andy', 1005, 'away'),
+  ];
+}
+
 /** Shaped like /lol-end-of-game/v1/eog-stats-block (trimmed; the real one has much more, incl. puuids). */
 export function eogBlock(win = true): Record<string, unknown> {
   const p = (name: string, championId: number, championName: string, k: number, d: number, a: number) => ({
@@ -114,6 +146,10 @@ export class FakeLcu {
   readyCheck: Record<string, unknown> | null = null;
   session: ChampSelectSession | null = null;
   eog: Record<string, unknown> | null = null;
+  /** Mayhem cards (GET subset-champion-list answers 404 while this is empty). */
+  subset: number[] = [];
+  friends = friendList();
+  invitations: { toSummonerId: number; state: string }[] = [];
   pickable = [62, 64, 157, 412, 121];
   bannable = [62, 64, 157, 777, 412, 121];
   pages = [
@@ -195,7 +231,7 @@ export class FakeLcu {
     await new Promise<void>((r) => this.server.close(() => r()));
   }
 
-  private me() {
+  me() {
     return this.session?.myTeam.find((p) => p.cellId === this.session!.localPlayerCellId);
   }
 
@@ -327,6 +363,16 @@ export class FakeLcu {
           }
           return send(204);
         }
+        case 'GET /lol-lobby-team-builder/champ-select/v1/subset-champion-list':
+          return this.subset.length ? send(200, this.subset) : notFound();
+        case 'GET /lol-chat/v1/friends':
+          return send(200, this.friends);
+        case 'GET /lol-lobby/v2/lobby/invitations':
+          return send(200, this.lobby ? this.invitations : []);
+        case 'POST /lol-lobby/v2/lobby/invitations':
+          if (!this.lobby) return notFound();
+          for (const i of body) this.invitations.push({ toSummonerId: i.toSummonerId, state: 'Pending' });
+          return send(200, body);
         case 'GET /lol-game-data/assets/v1/champion-summary.json':
           return send(200, CHAMPIONS);
         case 'GET /lol-game-data/assets/v1/summoner-spells.json':
@@ -362,7 +408,15 @@ export class FakeLcu {
         const action = this.session.actions.flat().find((a) => a.id === Number(m[1]));
         if (!action) return notFound();
         if (body.championId !== undefined) action.championId = body.championId;
-        if (body.completed) action.completed = true;
+        if (body.completed) {
+          action.completed = true;
+          action.isInProgress = false;
+          const me = this.me();
+          if (action.type === 'pick' && me && action.actorCellId === me.cellId && this.subset.length) {
+            me.championId = action.championId; // Mayhem: the chosen card becomes your champion
+            this.subset = [];
+          }
+        }
         return send(204);
       }
       return notFound();

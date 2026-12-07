@@ -2,6 +2,7 @@
 // through the relay, so every field is checked here and no raw API path is ever
 // taken from the caller.
 
+import { createHash, randomBytes } from 'node:crypto';
 import { LcuError, type LcuClient } from './lcu.ts';
 import { GameData } from './gamedata.ts';
 import { benchIds, findMyAction, findMyPendingPick, type ChampSelectSession } from './champselect.ts';
@@ -72,7 +73,10 @@ export type Command =
   | { type: 'endOfGame' }
   | { type: 'playAgain' }
   | { type: 'goHome' }
-  | { type: 'reconnect' };
+  | { type: 'reconnect' }
+  | { type: 'pickChoices' }
+  | { type: 'listFriends' }
+  | { type: 'invite'; friend: string };
 
 export type TradeAction = 'request' | 'accept' | 'decline' | 'cancel';
 const TRADE_ACTIONS: TradeAction[] = ['request', 'accept', 'decline', 'cancel'];
@@ -81,6 +85,7 @@ export const COMMAND_TYPES = [
   'state', 'createLobby', 'leaveLobby', 'setRoles', 'startSearch', 'cancelSearch', 'accept', 'decline',
   'pick', 'lockIn', 'ban', 'setSpells', 'listRunePages', 'setRunePage', 'listChampions', 'listSpells',
   'benchSwap', 'reroll', 'trade', 'listSkins', 'setSkin', 'endOfGame', 'playAgain', 'goHome', 'reconnect',
+  'pickChoices', 'listFriends', 'invite',
 ] as const;
 
 // ---- input checks ---------------------------------------------------------
@@ -139,7 +144,12 @@ export function parseCommand(input: unknown): Command {
     case 'playAgain':
     case 'goHome':
     case 'reconnect':
+    case 'pickChoices':
+    case 'listFriends':
       return { type: o.type };
+    case 'invite':
+      if (typeof o.friend !== 'string' || !/^[0-9a-f]{16}$/.test(o.friend)) throw new CommandError('"friend" must be a key from listFriends');
+      return { type: 'invite', friend: o.friend };
     case 'benchSwap':
       return { type: 'benchSwap', champion: nameOrId(o.champion, 'champion') };
     case 'trade': {
@@ -215,6 +225,32 @@ interface SkinItem {
   splashPath?: string;
 }
 
+interface Friend {
+  summonerId?: number;
+  puuid?: string;
+  gameName?: string;
+  gameTag?: string;
+  name?: string;
+  icon?: number;
+  availability?: string;
+  product?: string;
+  lol?: { gameStatus?: string };
+}
+
+export interface FriendView {
+  /** Opaque key for "invite": the friend's account ids never leave the PC. */
+  key: string;
+  name: string;
+  tag: string;
+  iconId: number;
+  status: 'online' | 'away' | 'busy' | 'in-queue' | 'champ-select' | 'in-game' | 'mobile' | 'offline';
+  canInvite: boolean;
+  invited: boolean;
+}
+
+// The Mayhem "pick your champion" cards (only answers while you are choosing).
+const SUBSET_PATH = '/lol-lobby-team-builder/champ-select/v1/subset-champion-list';
+
 interface RunePage {
   id: number;
   name: string;
@@ -228,6 +264,8 @@ interface RunePage {
 export class Commands {
   readonly client: LcuClient;
   readonly data: GameData;
+  /** Salt for friend keys: new every run, so keys can't be matched to accounts elsewhere. */
+  private readonly friendSalt = randomBytes(16);
 
   constructor(client: LcuClient, data?: GameData) {
     this.client = client;
@@ -287,6 +325,24 @@ export class Commands {
 
       case 'pick':
         return this.pickOrBan('pick', cmd.champion, cmd.lock ?? false);
+      case 'pickChoices': {
+        await session(c);
+        const ids = (await getOrNull<number[]>(c, SUBSET_PATH)) ?? [];
+        return Promise.all(
+          ids.filter((id) => Number.isInteger(id) && id > 0).map(async (id) => ({ id, name: await this.data.championName(id) })),
+        );
+      }
+      case 'listFriends':
+        return this.friends();
+      case 'invite': {
+        await requirePhase(c, ['Lobby'], 'invite friends');
+        const raw = (await c.get<Friend[]>('/lol-chat/v1/friends')) ?? [];
+        const f = raw.find((x) => this.friendKey(x) === cmd.friend);
+        if (!f || !f.summonerId) throw new CommandError('That friend is not on your friend list any more');
+        if (!this.friendStatus(f).canInvite) throw new CommandError(`${f.gameName || 'That friend'} isn't online in League`);
+        await c.post('/lol-lobby/v2/lobby/invitations', [{ toSummonerId: f.summonerId }]);
+        return { invited: f.gameName ?? '' };
+      }
       case 'ban':
         return this.pickOrBan('ban', cmd.champion, cmd.lock ?? false);
       case 'lockIn': {
@@ -476,6 +532,48 @@ export class Commands {
       .map((k) => ({ id: k.id, name: String(k.name ?? ''), tile: art(k.tilePath), splash: art(k.splashPath) }));
   }
 
+  private friendKey(f: Friend): string {
+    const id = String(f.puuid || f.summonerId || '');
+    return createHash('sha256').update(this.friendSalt).update(id).digest('hex').slice(0, 16);
+  }
+
+  private friendStatus(f: Friend): { status: FriendView['status']; canInvite: boolean } {
+    const a = String(f.availability ?? '').toLowerCase();
+    const inLeague = !f.product || f.product === 'league_of_legends';
+    if (a === 'offline' || !a) return { status: 'offline', canInvite: false };
+    if (a === 'mobile' || !inLeague) return { status: 'mobile', canInvite: false };
+    const g = String(f.lol?.gameStatus ?? '');
+    if (/^(inGame|spectating|tutorial)/i.test(g)) return { status: 'in-game', canInvite: false };
+    if (/championSelect/i.test(g)) return { status: 'champ-select', canInvite: false };
+    if (/inQueue/i.test(g)) return { status: 'in-queue', canInvite: true };
+    return { status: a === 'away' ? 'away' : a === 'dnd' ? 'busy' : 'online', canInvite: true };
+  }
+
+  /** Friend list for the invite screen: names, icon and status only, online first. */
+  private async friends(): Promise<FriendView[]> {
+    const c = this.client;
+    const raw = (await getOrNull<Friend[]>(c, '/lol-chat/v1/friends')) ?? [];
+    const invites = (await getOrNull<{ toSummonerId?: number; state?: string }[]>(c, '/lol-lobby/v2/lobby/invitations')) ?? [];
+    const pending = new Set(
+      invites.filter((i) => /^(Requested|Pending)$/i.test(String(i.state))).map((i) => i.toSummonerId),
+    );
+    const order: FriendView['status'][] = ['online', 'in-queue', 'away', 'busy', 'champ-select', 'in-game', 'mobile', 'offline'];
+    return raw
+      .filter((f) => f && (f.puuid || f.summonerId))
+      .map((f) => {
+        const st = this.friendStatus(f);
+        return {
+          key: this.friendKey(f),
+          name: String(f.gameName || f.name || ''),
+          tag: String(f.gameTag ?? ''),
+          iconId: Number.isInteger(f.icon) ? (f.icon as number) : 0,
+          ...st,
+          invited: pending.has(f.summonerId),
+        };
+      })
+      .sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status) || a.name.localeCompare(b.name));
+  }
+
   private async runePages(): Promise<{ id: number; name: string; active: boolean; primaryStyleId: number; subStyleId: number }[]> {
     const pages = await this.client.get<RunePage[]>('/lol-perks/v1/pages');
     // "current" is the page in use; "isActive" only means the page is valid.
@@ -492,9 +590,13 @@ export class Commands {
     const s = await session(c);
     const champ = await this.data.champion(query);
 
-    const allowed = await c.get<number[]>(
-      type === 'pick' ? '/lol-champ-select/v1/pickable-champion-ids' : '/lol-champ-select/v1/bannable-champion-ids',
-    );
+    // Mayhem "pick your champion": only the offered cards can be picked.
+    const subset = type === 'pick' && s.allowSubsetChampionPicks ? ((await getOrNull<number[]>(c, SUBSET_PATH)) ?? []) : [];
+    const allowed = subset.length
+      ? subset
+      : await c.get<number[]>(
+          type === 'pick' ? '/lol-champ-select/v1/pickable-champion-ids' : '/lol-champ-select/v1/bannable-champion-ids',
+        );
     if (!allowed.includes(champ.id)) throw new CommandError(`${champ.name} can't be ${type === 'pick' ? 'picked' : 'banned'} right now`);
 
     // Hovering a pick is allowed before your turn; locking and banning need your turn.

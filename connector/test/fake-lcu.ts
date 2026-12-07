@@ -67,9 +67,9 @@ export class FakeLcu {
   pickable = [62, 64, 157, 412, 121];
   bannable = [62, 64, 157, 777, 412, 121];
   pages = [
-    { id: 101, name: 'Deathfire Touch', isEditable: true, current: true },
-    { id: 102, name: 'Blitz: Hextech Opener', isEditable: true, current: false },
-    { id: 103, name: 'Blitz: Conqueror', isEditable: true, current: false },
+    { id: 101, name: 'Deathfire Touch', isEditable: true, current: true, primaryStyleId: 8200, subStyleId: 8300 },
+    { id: 102, name: 'Blitz: Hextech Opener', isEditable: true, current: false, primaryStyleId: 8300, subStyleId: 8000 },
+    { id: 103, name: 'Blitz: Conqueror', isEditable: true, current: false, primaryStyleId: 8000, subStyleId: 8400 },
   ];
   selection: { spell1Id: number; spell2Id: number } | null = null;
   /** Make the fake ignore spell changes (accept the request, change nothing). */

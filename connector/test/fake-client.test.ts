@@ -150,6 +150,7 @@ test('summoner spells and rune pages', async () => {
   const pages = (await cmds.run({ type: 'listRunePages' })) as { name: string; active: boolean }[];
   assert.equal(pages.length, 3);
   assert.equal(pages.find((p) => p.active)?.name, 'Deathfire Touch');
+  assert.deepEqual(pages[0], { id: 101, name: 'Deathfire Touch', active: true, primaryStyleId: 8200, subStyleId: 8300 });
   assert.deepEqual(await cmds.run({ type: 'setRunePage', page: 'conqueror' }), { id: 103, name: 'Blitz: Conqueror' });
   assert.equal(fake.pages.find((p) => p.current)?.id, 103);
   await assert.rejects(cmds.run({ type: 'setRunePage', page: 'blitz' }), /No single rune page/);

@@ -159,14 +159,21 @@ export function formatCodeInput(raw: string): string {
 
 // ---- labels and images ---------------------------------------------------------
 
-export const QUEUES: { key: string; id: number; label: string; roles: boolean }[] = [
-  { key: 'solo', id: 420, label: 'Ranked Solo/Duo', roles: true },
-  { key: 'flex', id: 440, label: 'Ranked Flex', roles: true },
-  { key: 'draft', id: 400, label: 'Normal Draft', roles: true },
-  { key: 'quickplay', id: 480, label: 'Quickplay', roles: true },
-  { key: 'aram', id: 450, label: 'ARAM', roles: false },
-  { key: 'mayhem', id: 2400, label: 'ARAM: Mayhem', roles: false },
+export type ModeArt = 'rift' | 'aram';
+export interface QueueInfo { key: string; id: number; label: string; sub: string; roles: boolean; art: ModeArt; accent: string; tint?: string }
+
+export const QUEUES: QueueInfo[] = [
+  { key: 'solo', id: 420, label: 'Ranked Solo/Duo', sub: "Summoner's Rift · ranked", roles: true, art: 'rift', accent: '#F2C66D', tint: '#F2C66D' },
+  { key: 'flex', id: 440, label: 'Ranked Flex', sub: "Summoner's Rift · ranked", roles: true, art: 'rift', accent: '#F2C66D', tint: '#F2C66D' },
+  { key: 'draft', id: 400, label: 'Normal Draft', sub: "Summoner's Rift", roles: true, art: 'rift', accent: '#2EE6B8' },
+  { key: 'quickplay', id: 480, label: 'Quickplay', sub: "Summoner's Rift · fast", roles: true, art: 'rift', accent: '#38C8FF', tint: '#38C8FF' },
+  { key: 'aram', id: 450, label: 'ARAM', sub: 'Howling Abyss', roles: false, art: 'aram', accent: '#7FB8FF' },
+  { key: 'mayhem', id: 2400, label: 'ARAM: Mayhem', sub: 'Howling Abyss · augments', roles: false, art: 'aram', accent: '#E25CFF', tint: '#E25CFF' },
 ];
+
+export function queueInfo(id: number | null | undefined): QueueInfo | undefined {
+  return QUEUES.find((q) => q.id === id);
+}
 
 export function queueName(id: number | null | undefined): string {
   return QUEUES.find((q) => q.id === id)?.label ?? (id ? `Queue ${id}` : 'Lobby');
@@ -192,6 +199,33 @@ const CDRAGON = 'https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-
 export function championIcon(id: number): string | null {
   return id > 0 ? `${CDRAGON}/v1/champion-icons/${id}.png` : null;
 }
+
+export function profileIcon(id: number | null | undefined): string | null {
+  return id && id > 0 ? `${CDRAGON}/v1/profile-icons/${id}.jpg` : null;
+}
+
+/** Wide splash art of a champion's base skin (needs the champion's alias, e.g. "MonkeyKing"). */
+export function championSplash(alias: string | null | undefined): string | null {
+  if (!alias) return null;
+  const a = alias.toLowerCase();
+  return `${CDRAGON}/assets/characters/${a}/skins/base/images/${a}_splash_centered_0.jpg`;
+}
+
+const RUNE_STYLES: Record<number, string> = {
+  8000: 'v1/perk-images/Styles/7201_Precision.png',
+  8100: 'v1/perk-images/Styles/7200_Domination.png',
+  8200: 'v1/perk-images/Styles/7202_Sorcery.png',
+  8300: 'v1/perk-images/Styles/7203_Whimsy.png',
+  8400: 'v1/perk-images/Styles/7204_Resolve.png',
+};
+
+export function runeStyleIcon(styleId: number | null | undefined): string | null {
+  return styleId && RUNE_STYLES[styleId] ? `${CDRAGON}/${RUNE_STYLES[styleId].toLowerCase()}` : null;
+}
+
+export const RUNE_STYLE_COLOR: Record<number, string> = {
+  8000: '#C8AA6E', 8100: '#D44242', 8200: '#9FAAFC', 8300: '#49AAB9', 8400: '#A1D586',
+};
 
 export function spellIcon(path: string | null | undefined): string | null {
   return path ? `${CDRAGON}/${path.replace(/^\/+/, '')}` : null;

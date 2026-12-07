@@ -1,51 +1,124 @@
 // Champ select: timer, both teams, bans, champion grid, spells and runes.
+// Fills the screen: the teams and grid scroll, the action bar stays at the bottom.
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Modal, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
-import { Button, C, Card, Chip, ErrorText, Thumb, s, useAction, useNow } from '../ui.tsx';
-import { championIcon, roleLabel, secondsLeft, spellIcon, type AppState, type TeamMember } from '../logic.ts';
+import { Animated, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import {
+  Button, C, CLASS_ICON, ErrorText, FadeIn, Icon, Pressy, ROLE_ICON, Shade, Thumb, glow, s, useAction, useEnter, useLoop, useNow,
+} from '../ui.tsx';
+import {
+  ROLES, championIcon, championSplash, roleLabel, runeStyleIcon, RUNE_STYLE_COLOR, secondsLeft, spellIcon,
+  type AppState, type TeamMember,
+} from '../logic.ts';
+import { useChampInfo, type ChampInfo } from '../champData.ts';
+import { play } from '../sound.ts';
 import type { Remote } from '../useRemote.ts';
 
 interface Champ { id: number; name: string; pickable: boolean; bannable: boolean }
 interface Spell { id: number; name: string; icon: string | null }
-interface RunePage { id: number; name: string; active: boolean }
+interface RunePage { id: number; name: string; active: boolean; primaryStyleId?: number; subStyleId?: number }
 
-function Member({ m, mine, spells, names }: { m: TeamMember; mine: boolean; spells: Map<number, Spell>; names: Map<number, string> }) {
+const roleKeyOf = (position: string | null | undefined) => ROLES.find((r) => r.api === position?.toUpperCase())?.key;
+
+// ---- team rows ---------------------------------------------------------------------------------
+
+function Member({ m, mine, enemy, spells, names, index }: {
+  m: TeamMember; mine: boolean; enemy?: boolean; spells: Map<number, Spell>; names: Map<number, string>; index: number;
+}) {
   const shown = m.championId || m.hoverId || 0;
   const s1 = m.spell1Id ? spells.get(m.spell1Id) : undefined;
   const s2 = m.spell2Id ? spells.get(m.spell2Id) : undefined;
+  const role = roleKeyOf(m.position);
+  const accent = enemy ? C.danger : C.mint;
   return (
-    <View style={[s.row, { paddingVertical: 4 }]}>
-      <Thumb uri={championIcon(shown)} size={40} dim={!m.championId && !!m.hoverId} style={mine ? { borderWidth: 2, borderColor: C.mint } : undefined} />
-      <View style={{ flex: 1 }}>
-        <Text style={[s.body, { fontWeight: mine ? '800' : '600' }]} numberOfLines={1}>
-          {m.champion || (m.hoverId ? `${names.get(m.hoverId) ?? 'Hovering'}?` : '—')}
-        </Text>
-        <Text style={s.muted} numberOfLines={1}>
-          {[m.position ? roleLabel(m.position) : null, mine ? 'You' : m.name || null].filter(Boolean).join(' · ') || ' '}
-        </Text>
-      </View>
-      {s1 || s2 ? (
-        <View style={{ flexDirection: 'row', gap: 3 }}>
-          <Thumb uri={spellIcon(s1?.icon)} size={20} />
-          <Thumb uri={spellIcon(s2?.icon)} size={20} />
+    <FadeIn delay={index * 40} y={8}>
+      <View
+        style={[
+          s.row,
+          { gap: 8, padding: 6, borderRadius: 12, flexDirection: enemy ? 'row-reverse' : 'row' },
+          mine ? [{ backgroundColor: '#0F2A2A', borderWidth: 1, borderColor: C.mint }, glow(C.mint, 10, '44')] : null,
+        ]}
+      >
+        {/* key on the champion so a new lock-in pops in */}
+        <FadeIn key={`${m.championId}-${shown}`} scale={0.6} y={0}>
+          <Thumb
+            uri={championIcon(shown)}
+            size={38}
+            round
+            dim={!m.championId && !!m.hoverId}
+            style={{ borderWidth: 2, borderColor: m.championId ? accent : C.border }}
+          />
+        </FadeIn>
+        <View style={{ flex: 1, alignItems: enemy ? 'flex-end' : 'flex-start' }}>
+          <Text style={[s.body, { fontSize: 13, fontWeight: mine ? '900' : '700' }]} numberOfLines={1}>
+            {m.champion || (m.hoverId ? `${names.get(m.hoverId) ?? 'Hovering'}?` : enemy ? '—' : 'Picking…')}
+          </Text>
+          <View style={[s.row, { gap: 4, flexDirection: enemy ? 'row-reverse' : 'row' }]}>
+            {role ? <Icon source={ROLE_ICON[role]} size={11} color={C.muted} /> : null}
+            <Text style={[s.muted, { fontSize: 11 }]} numberOfLines={1}>
+              {mine ? 'You' : m.name || (m.position ? roleLabel(m.position) : ' ')}
+            </Text>
+          </View>
         </View>
-      ) : null}
+        {!enemy && (s1 || s2) ? (
+          <View style={{ gap: 2 }}>
+            <Thumb uri={spellIcon(s1?.icon)} size={15} />
+            <Thumb uri={spellIcon(s2?.icon)} size={15} />
+          </View>
+        ) : null}
+      </View>
+    </FadeIn>
+  );
+}
+
+function BanRow({ names, byName, color }: { names: string[]; byName: Map<string, number>; color: string }) {
+  return (
+    <View style={[s.row, { gap: 4 }]}>
+      {Array.from({ length: Math.max(5, names.length) }, (_, i) => {
+        const name = names[i];
+        const id = name ? byName.get(name.toLowerCase()) ?? 0 : 0;
+        return (
+          <View key={i} style={{ width: 24, height: 24, borderRadius: 6, borderWidth: 1, borderColor: name ? color : C.border, overflow: 'hidden', backgroundColor: C.cardHi }}>
+            {name ? (
+              <FadeIn scale={0.4} y={0}>
+                <Thumb uri={championIcon(id)} size={22} style={{ opacity: 0.6 }} />
+                <View style={{ position: 'absolute', left: -4, right: -4, top: 10, height: 2, backgroundColor: color, transform: [{ rotate: '-45deg' }] }} />
+              </FadeIn>
+            ) : null}
+          </View>
+        );
+      })}
     </View>
   );
 }
 
+// ---- sheets ------------------------------------------------------------------------------------
+
 function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
+  const v = useEnter(0);
+  const { height } = useWindowDimensions();
   return (
-    <Modal visible transparent animationType={Platform.OS === 'web' ? 'none' : 'slide'} onRequestClose={onClose}>
-      <Pressable style={{ flex: 1, backgroundColor: '#000a' }} onPress={onClose} />
-      <View style={{ backgroundColor: C.card, borderTopLeftRadius: 22, borderTopRightRadius: 22, padding: 18, gap: 12, maxHeight: '75%', borderColor: C.border, borderWidth: 1 }}>
+    <Modal visible transparent animationType="none" onRequestClose={onClose}>
+      <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.65)', opacity: v.interpolate({ inputRange: [0, 1], outputRange: [0, 1], extrapolate: 'clamp' }) }]}>
+        <Pressable style={{ flex: 1 }} onPress={onClose} accessibilityLabel="Close" />
+      </Animated.View>
+      <Animated.View
+        style={{
+          position: 'absolute', left: 0, right: 0, bottom: 0, maxHeight: height * 0.8,
+          backgroundColor: C.card, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 18, paddingBottom: 28, gap: 12,
+          borderColor: C.borderHi, borderWidth: 1,
+          transform: [{ translateY: v.interpolate({ inputRange: [0, 1], outputRange: [height * 0.6, 0] }) }],
+        }}
+      >
+        <View style={{ alignSelf: 'center', width: 40, height: 4, borderRadius: 2, backgroundColor: C.borderHi }} />
         <View style={[s.row, { justifyContent: 'space-between' }]}>
-          <Text style={s.h2}>{title}</Text>
-          <Chip label="Close" onPress={onClose} />
+          <Text style={[s.display, { fontSize: 18 }]}>{title}</Text>
+          <Pressy onPress={onClose} style={{ paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999, backgroundColor: C.cardHi }}>
+            <Text style={{ color: C.text, fontWeight: '800' }}>Close</Text>
+          </Pressy>
         </View>
         {children}
-      </View>
+      </Animated.View>
     </Modal>
   );
 }
@@ -62,16 +135,23 @@ function SpellSheet({ onClose, remote, spells, current }: {
   return (
     <Sheet title="Summoner spells" onClose={onClose}>
       <Text style={s.muted}>Pick two. The first goes on D, the second on F.</Text>
-      <ScrollView contentContainerStyle={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
-        {spells.map((sp) => {
+      <ScrollView contentContainerStyle={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, justifyContent: 'center' }}>
+        {spells.map((sp, i) => {
           const slot = picked.indexOf(sp.id);
           return (
-            <Pressable key={sp.id} onPress={() => toggle(sp.id)} style={{ width: 74, alignItems: 'center', gap: 4 }} accessibilityRole="button" accessibilityLabel={sp.name}>
-              <Thumb uri={spellIcon(sp.icon)} size={52} style={slot >= 0 ? { borderWidth: 2, borderColor: C.mint } : undefined} />
-              <Text style={[s.muted, { fontSize: 11, color: slot >= 0 ? C.mint : C.muted }]} numberOfLines={1}>
-                {slot >= 0 ? `${slot === 0 ? 'D' : 'F'} · ` : ''}{sp.name}
-              </Text>
-            </Pressable>
+            <FadeIn key={sp.id} delay={i * 25} scale={0.8} y={0}>
+              <Pressy onPress={() => toggle(sp.id)} sound="hover" style={{ width: 72, alignItems: 'center', gap: 5 }} accessibilityLabel={sp.name}>
+                <View style={slot >= 0 ? glow(C.mint, 12, '88') : null}>
+                  <Thumb uri={spellIcon(sp.icon)} size={54} style={{ borderWidth: 2, borderColor: slot >= 0 ? C.mint : 'transparent' }} />
+                  {slot >= 0 ? (
+                    <View style={{ position: 'absolute', right: -4, top: -4, width: 20, height: 20, borderRadius: 10, backgroundColor: C.mint, alignItems: 'center', justifyContent: 'center' }}>
+                      <Text style={{ color: '#03241C', fontWeight: '900', fontSize: 11 }}>{slot === 0 ? 'D' : 'F'}</Text>
+                    </View>
+                  ) : null}
+                </View>
+                <Text style={[s.muted, { fontSize: 11, color: slot >= 0 ? C.mint : C.muted }]} numberOfLines={1}>{sp.name}</Text>
+              </Pressy>
+            </FadeIn>
           );
         })}
       </ScrollView>
@@ -83,6 +163,7 @@ function SpellSheet({ onClose, remote, spells, current }: {
         onPress={() =>
           go(async () => {
             await remote.run({ type: 'setSpells', spell1: picked[0], spell2: picked[1] });
+            play('accept');
             onClose();
           })
         }
@@ -103,36 +184,109 @@ function RuneSheet({ onClose, remote }: { onClose: () => void; remote: Remote })
       <ErrorText text={error} />
       {!pages && busy ? <Text style={s.muted}>Loading…</Text> : null}
       <ScrollView contentContainerStyle={{ gap: 8 }}>
-        {(pages ?? []).map((p) => (
-          <Chip
-            key={p.id}
-            label={p.active ? `✓ ${p.name}` : p.name}
-            active={p.active}
-            style={{ borderRadius: 12, paddingVertical: 13 }}
-            onPress={() =>
-              go(async () => {
-                await remote.run({ type: 'setRunePage', page: p.id });
-                setPages((all) => (all ?? []).map((x) => ({ ...x, active: x.id === p.id })));
-              })
-            }
-          />
-        ))}
+        {(pages ?? []).map((p, i) => {
+          const color = (p.primaryStyleId && RUNE_STYLE_COLOR[p.primaryStyleId]) || C.mint;
+          return (
+            <FadeIn key={p.id} delay={i * 35} y={10}>
+              <Pressy
+                sound="select"
+                accessibilityLabel={p.name}
+                accessibilityState={{ selected: p.active }}
+                onPress={() =>
+                  go(async () => {
+                    await remote.run({ type: 'setRunePage', page: p.id });
+                    play('accept');
+                    setPages((all) => (all ?? []).map((x) => ({ ...x, active: x.id === p.id })));
+                  })
+                }
+                style={[
+                  s.row,
+                  { padding: 12, borderRadius: 14, borderWidth: 1, borderColor: p.active ? color : C.border, backgroundColor: p.active ? `${color}1f` : C.cardHi },
+                  p.active ? glow(color, 12, '55') : null,
+                ]}
+              >
+                <View style={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 20, backgroundColor: '#0006' }}>
+                  {runeStyleIcon(p.primaryStyleId) ? <Thumb uri={runeStyleIcon(p.primaryStyleId)} size={30} style={{ backgroundColor: 'transparent' }} /> : null}
+                  {runeStyleIcon(p.subStyleId) ? (
+                    <View style={{ position: 'absolute', right: -4, bottom: -4 }}>
+                      <Thumb uri={runeStyleIcon(p.subStyleId)} size={18} style={{ backgroundColor: C.card, borderRadius: 9 }} />
+                    </View>
+                  ) : null}
+                </View>
+                <Text style={[s.h2, { flex: 1, color: p.active ? color : C.text }]} numberOfLines={1}>{p.name}</Text>
+                {p.active ? <Text style={{ color, fontWeight: '900' }}>✓</Text> : null}
+              </Pressy>
+            </FadeIn>
+          );
+        })}
       </ScrollView>
     </Sheet>
   );
 }
 
+// ---- grid ---------------------------------------------------------------------------------------
+
+const CLASSES = ['assassin', 'fighter', 'mage', 'marksman', 'support', 'tank'];
+
+function Tile({ c, size, active, color, onPress, index }: {
+  c: Champ; size: number; active: boolean; color: string; onPress: () => void; index: number;
+}) {
+  return (
+    <FadeIn delay={Math.min(index, 24) * 18} scale={0.85} y={6}>
+      <Pressy onPress={onPress} sound="hover" scaleTo={0.9} accessibilityLabel={c.name} style={{ width: size, alignItems: 'center', gap: 3 }}>
+        <View style={[{ borderRadius: 12 }, active ? glow(color, 14, 'aa') : null]}>
+          <Thumb uri={championIcon(c.id)} size={size} style={{ borderWidth: 2, borderColor: active ? color : 'transparent', borderRadius: 12 }} />
+        </View>
+        <Text style={[s.muted, { fontSize: 10, color: active ? color : C.muted, fontWeight: active ? '800' : '500' }]} numberOfLines={1}>{c.name}</Text>
+      </Pressy>
+    </FadeIn>
+  );
+}
+
+/** Full-width splash of the champion you just locked in. */
+function LockedHero({ info, name }: { info: ChampInfo | undefined; name: string }) {
+  const v = useEnter(0);
+  const shimmer = useLoop(2600, true);
+  return (
+    <Animated.View
+      style={[
+        { height: 150, borderRadius: 20, overflow: 'hidden', borderWidth: 1, borderColor: C.gold },
+        glow(C.gold, 22, '55'),
+        { opacity: v.interpolate({ inputRange: [0, 1], outputRange: [0, 1], extrapolate: 'clamp' }), transform: [{ scale: v.interpolate({ inputRange: [0, 1], outputRange: [1.08, 1] }) }] },
+      ]}
+    >
+      {info ? (
+        <Animated.Image
+          source={{ uri: championSplash(info.alias) ?? undefined }}
+          style={[StyleSheet.absoluteFill, { transform: [{ scale: shimmer.interpolate({ inputRange: [0, 1], outputRange: [1.05, 1.12] }) }] }]}
+          resizeMode="cover"
+        />
+      ) : null}
+      <Shade from={0} to={0.95} />
+      <View style={{ flex: 1, justifyContent: 'flex-end', padding: 16 }}>
+        <Text style={[s.label, { color: C.gold }]}>Locked in</Text>
+        <Text style={[s.display, { fontSize: 28 }]}>{name}</Text>
+      </View>
+    </Animated.View>
+  );
+}
+
+// ---- the screen -------------------------------------------------------------------------------
+
 export function ChampSelectView({ state, remote }: { state: AppState; remote: Remote }) {
-  const now = useNow(1000);
+  const now = useNow(250);
+  const { width } = useWindowDimensions();
   const cs = state.champSelect!;
   const me = cs.myTeam.find((m) => m.cellId === cs.myCellId);
   const left = secondsLeft(state, now);
   const mode = cs.myTurn; // 'pick' | 'ban' | null
   const locked = !!me?.championId;
+  const info = useChampInfo();
 
   const [champs, setChamps] = useState<Champ[] | null>(null);
   const [spells, setSpells] = useState<Spell[]>([]);
   const [query, setQuery] = useState('');
+  const [cls, setCls] = useState<string | null>(null);
   const [selected, setSelected] = useState<Champ | null>(null);
   const [sheet, setSheet] = useState<'spells' | 'runes' | null>(null);
   const list = useAction();
@@ -157,14 +311,35 @@ export function ChampSelectView({ state, remote }: { state: AppState; remote: Re
     setSelected(null);
   }
 
+  // sounds: your turn, your lock-in, and the last seconds
+  useEffect(() => {
+    if (mode) play('turn');
+  }, [mode]);
+  useEffect(() => {
+    if (locked) play('lockIn');
+  }, [locked]);
+  const whole = left == null ? null : Math.ceil(left);
+  useEffect(() => {
+    if (mode && whole != null && whole > 0 && whole <= 5) play('tick');
+  }, [whole, mode]);
+
   const spellMap = useMemo(() => new Map(spells.map((x) => [x.id, x])), [spells]);
   const nameMap = useMemo(() => new Map((champs ?? []).map((c) => [c.id, c.name])), [champs]);
+  const byName = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const c of info.values()) m.set(c.name.toLowerCase(), c.id);
+    for (const c of champs ?? []) m.set(c.name.toLowerCase(), c.id);
+    return m;
+  }, [info, champs]);
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
     return (champs ?? []).filter(
-      (c) => (mode === 'ban' ? c.bannable : c.pickable) && (!q || c.name.toLowerCase().includes(q)),
+      (c) =>
+        (mode === 'ban' ? c.bannable : c.pickable) &&
+        (!q || c.name.toLowerCase().includes(q)) &&
+        (!cls || (info.get(c.id)?.roles ?? []).includes(cls)),
     );
-  }, [champs, query, mode]);
+  }, [champs, query, mode, cls, info]);
 
   // nothing tapped yet: use the champion already hovered (on the PC or before the app reopened)
   const target = selected ?? (mode === 'pick' && me?.hoverId ? champs?.find((c) => c.id === me.hoverId && c.pickable) ?? null : null);
@@ -175,81 +350,160 @@ export function ChampSelectView({ state, remote }: { state: AppState; remote: Re
     void act.go(() => remote.run({ type: mode === 'ban' ? 'ban' : 'pick', champion: c.id, lock: false }));
   };
 
-  const banner = mode === 'ban' ? 'Your turn to BAN' : mode === 'pick' ? 'Your turn to PICK' : locked ? `Locked in: ${me?.champion}` : 'Waiting for others';
-  const bannerColor = mode === 'ban' ? C.danger : mode === 'pick' ? C.mint : C.muted;
+  const banner = mode === 'ban' ? 'Ban a champion' : mode === 'pick' ? 'Pick your champion' : locked ? 'Prepare your loadout' : 'Waiting for others';
+  const color = mode === 'ban' ? C.danger : mode === 'pick' ? C.mint : locked ? C.gold : C.muted;
+  const phaseName = cs.timer?.phase ? cs.timer.phase.replace(/_/g, ' ').toLowerCase() : 'champ select';
+  // timer bar: share of the longest time seen in this phase
+  const [maxFor, setMaxFor] = useState({ phase: cs.timer?.phase, max: left ?? 0 });
+  if (maxFor.phase !== cs.timer?.phase || (left ?? 0) > maxFor.max) setMaxFor({ phase: cs.timer?.phase, max: left ?? 0 });
+  const share = maxFor.max > 0 && left != null ? left / maxFor.max : 0;
+  const urgent = mode && left != null && left <= 5;
+  const blink = useLoop(500, true);
+  const cols = Math.max(4, Math.floor((Math.min(width, 640) - 32 + 8) / 74));
+  const tile = Math.floor((Math.min(width, 640) - 32 - 8 * (cols - 1)) / cols);
 
   return (
-    <View style={{ gap: 14 }}>
-      <Card style={{ borderColor: mode ? bannerColor : C.border }}>
-        <View style={[s.row, { justifyContent: 'space-between' }]}>
-          <View style={{ flex: 1 }}>
-            <Text style={[s.title, { color: bannerColor }]}>{banner}</Text>
-            <Text style={s.muted}>{cs.timer?.phase ? cs.timer.phase.replace(/_/g, ' ').toLowerCase() : 'champ select'}</Text>
+    <View style={{ flex: 1 }}>
+      <ScrollView contentContainerStyle={{ padding: 16, gap: 14, paddingBottom: 130 }} keyboardShouldPersistTaps="handled">
+        {/* turn banner + timer */}
+        <FadeIn key={`${mode}-${locked}`} y={-10}>
+          <View style={[{ borderRadius: 18, borderWidth: 1, borderColor: color, backgroundColor: `${color}14`, padding: 14, gap: 10 }, mode ? glow(color, 18, '44') : null]}>
+            <View style={[s.row, { justifyContent: 'space-between' }]}>
+              <View style={{ flex: 1 }}>
+                <Text style={[s.display, { fontSize: 20, color }]}>{banner}</Text>
+                <Text style={s.muted}>{phaseName}</Text>
+              </View>
+              <Animated.Text
+                style={[
+                  { color: urgent ? C.danger : C.text, fontSize: 38, fontWeight: '900', fontVariant: ['tabular-nums'] },
+                  urgent ? { opacity: blink.interpolate({ inputRange: [0, 1], outputRange: [1, 0.45] }) } : null,
+                ]}
+              >
+                {whole ?? '–'}
+              </Animated.Text>
+            </View>
+            <View style={{ height: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.08)', overflow: 'hidden' }}>
+              <View style={[{ width: `${Math.round(share * 1000) / 10}%`, height: 4, borderRadius: 2, backgroundColor: urgent ? C.danger : color }, glow(color, 8, 'cc')]} />
+            </View>
           </View>
-          <Text style={[s.title, { fontSize: 34, fontVariant: ['tabular-nums'] }]}>{left ?? '–'}</Text>
-        </View>
-      </Card>
+        </FadeIn>
 
-      <View style={{ flexDirection: 'row', gap: 10 }}>
-        <Card style={{ flex: 1, padding: 10, gap: 2 }}>
-          <Text style={s.label}>Your team</Text>
-          {cs.myTeam.map((m) => <Member key={m.cellId} m={m} mine={m.cellId === cs.myCellId} spells={spellMap} names={nameMap} />)}
-        </Card>
-        <Card style={{ flex: 1, padding: 10, gap: 2 }}>
-          <Text style={s.label}>Enemy team</Text>
-          {cs.theirTeam.length ? cs.theirTeam.map((m) => <Member key={m.cellId} m={m} mine={false} spells={spellMap} names={nameMap} />) : <Text style={s.muted}>Hidden</Text>}
-        </Card>
-      </View>
+        {locked && me ? <LockedHero info={info.get(me.championId)} name={me.champion} /> : null}
 
-      {cs.bans.mine.length || cs.bans.theirs.length ? (
-        <Text style={s.muted}>
-          Bans: {cs.bans.mine.join(', ') || '—'}  vs  {cs.bans.theirs.join(', ') || '—'}
-        </Text>
-      ) : null}
-
-      <View style={{ flexDirection: 'row', gap: 10 }}>
-        <Button title="Spells" kind="secondary" style={{ flex: 1 }} onPress={() => setSheet('spells')} />
-        <Button title="Runes" kind="secondary" style={{ flex: 1 }} onPress={() => setSheet('runes')} />
-      </View>
-
-      {mode ? (
-        <Card>
-          <TextInput
-            value={query}
-            onChangeText={setQuery}
-            placeholder="Search champions"
-            placeholderTextColor={C.muted}
-            autoCorrect={false}
-            style={{ backgroundColor: C.bg, borderColor: C.border, borderWidth: 1, borderRadius: 12, color: C.text, paddingHorizontal: 14, paddingVertical: 10, fontSize: 16 }}
-            accessibilityLabel="Search champions"
-          />
-          <ErrorText text={list.error} />
-          {!champs && list.busy ? <Text style={s.muted}>Loading champions…</Text> : null}
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, justifyContent: 'flex-start' }}>
-            {shown.map((c) => (
-              <Pressable key={c.id} onPress={() => choose(c)} style={{ width: 64, alignItems: 'center', gap: 3 }} accessibilityRole="button" accessibilityLabel={c.name}>
-                <Thumb uri={championIcon(c.id)} size={56} style={target?.id === c.id ? { borderWidth: 2, borderColor: bannerColor } : undefined} />
-                <Text style={[s.muted, { fontSize: 11, color: target?.id === c.id ? bannerColor : C.muted }]} numberOfLines={1}>{c.name}</Text>
-              </Pressable>
+        {/* teams */}
+        <View style={{ flexDirection: 'row', gap: 8 }}>
+          <View style={{ flex: 1, gap: 4 }}>
+            <View style={[s.row, { justifyContent: 'space-between' }]}>
+              <Text style={[s.label, { color: C.mint }]}>Your team</Text>
+            </View>
+            {cs.myTeam.map((m, i) => (
+              <Member key={m.cellId} index={i} m={m} mine={m.cellId === cs.myCellId} spells={spellMap} names={nameMap} />
             ))}
-            {champs && !shown.length ? <Text style={s.muted}>No champions match.</Text> : null}
           </View>
-        </Card>
-      ) : null}
-
-      {mode ? (
-        <View style={{ gap: 8 }}>
-          <ErrorText text={act.error} />
-          <Button
-            title={target ? `${mode === 'ban' ? 'Ban' : 'Lock in'} ${target.name}` : mode === 'ban' ? 'Choose a champion to ban' : 'Choose a champion'}
-            big
-            kind={mode === 'ban' ? 'danger' : 'primary'}
-            busy={act.busy}
-            disabled={!target}
-            onPress={() => target && act.go(() => remote.run({ type: mode, champion: target.id, lock: true }))}
-          />
+          <View style={{ width: 1, backgroundColor: C.border }} />
+          <View style={{ flex: 1, gap: 4 }}>
+            <Text style={[s.label, { color: C.danger, textAlign: 'right' }]}>Enemy team</Text>
+            {cs.theirTeam.length ? (
+              cs.theirTeam.map((m, i) => <Member key={m.cellId} index={i} m={m} mine={false} enemy spells={spellMap} names={nameMap} />)
+            ) : (
+              <Text style={[s.muted, { textAlign: 'right' }]}>Hidden</Text>
+            )}
+          </View>
         </View>
-      ) : null}
+
+        {cs.bans.mine.length || cs.bans.theirs.length ? (
+          <FadeIn>
+            <View style={[s.row, { justifyContent: 'space-between' }]}>
+              <BanRow names={cs.bans.mine} byName={byName} color={C.mint} />
+              <Text style={[s.label, { fontSize: 9 }]}>Bans</Text>
+              <BanRow names={cs.bans.theirs} byName={byName} color={C.danger} />
+            </View>
+          </FadeIn>
+        ) : null}
+
+        {/* champion grid */}
+        {mode ? (
+          <FadeIn key={`grid-${mode}`} delay={60} style={{ gap: 10 }}>
+            <View style={[s.row, { backgroundColor: C.card, borderColor: C.border, borderWidth: 1, borderRadius: 14, paddingHorizontal: 12 }]}>
+              <Text style={{ color: C.muted, fontSize: 16 }}>⌕</Text>
+              <TextInput
+                value={query}
+                onChangeText={setQuery}
+                placeholder="Search champions"
+                placeholderTextColor={C.muted}
+                autoCorrect={false}
+                style={{ flex: 1, color: C.text, paddingVertical: 11, fontSize: 16 }}
+                accessibilityLabel="Search champions"
+              />
+            </View>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+              {CLASSES.map((k) => (
+                <Pressy
+                  key={k}
+                  sound="tap"
+                  accessibilityLabel={k}
+                  accessibilityState={{ selected: cls === k }}
+                  onPress={() => setCls(cls === k ? null : k)}
+                  style={[
+                    { width: 46, height: 38, borderRadius: 12, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: cls === k ? color : C.border, backgroundColor: cls === k ? `${color}22` : C.card },
+                  ]}
+                >
+                  <Icon source={CLASS_ICON[k]} size={22} color={cls === k ? color : C.muted} />
+                </Pressy>
+              ))}
+            </View>
+            <ErrorText text={list.error} />
+            {!champs && list.busy ? <Text style={s.muted}>Loading champions…</Text> : null}
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+              {shown.map((c, i) => (
+                <Tile key={c.id} c={c} index={i} size={tile} active={target?.id === c.id} color={color} onPress={() => choose(c)} />
+              ))}
+              {champs && !shown.length ? <Text style={s.muted}>No champions match.</Text> : null}
+            </View>
+          </FadeIn>
+        ) : null}
+      </ScrollView>
+
+      {/* action bar */}
+      <View style={{ position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: 16, paddingTop: 12, paddingBottom: 16, gap: 8 }}>
+        <Shade from={0} to={1} />
+        <ErrorText text={act.error} />
+        <View style={[s.row, { gap: 8 }]}>
+          <Pressy onPress={() => setSheet('spells')} sound="select" accessibilityLabel="Summoner spells" style={barBtn}>
+            <View style={{ flexDirection: 'row', gap: 2 }}>
+              <Thumb uri={spellIcon(me?.spell1Id ? spellMap.get(me.spell1Id)?.icon : null)} size={20} />
+              <Thumb uri={spellIcon(me?.spell2Id ? spellMap.get(me.spell2Id)?.icon : null)} size={20} />
+            </View>
+          </Pressy>
+          <Pressy onPress={() => setSheet('runes')} sound="select" accessibilityLabel="Rune page" style={barBtn}>
+            <Text style={{ color: C.gold, fontWeight: '900', fontSize: 12 }}>RUNES</Text>
+          </Pressy>
+          <View style={{ flex: 1 }}>
+            {mode ? (
+              <Button
+                title={target ? `${mode === 'ban' ? 'Ban' : 'Lock in'} ${target.name}` : mode === 'ban' ? 'Choose a ban' : 'Choose a champion'}
+                big
+                pulse={!!target}
+                kind={mode === 'ban' ? 'danger' : 'primary'}
+                sound={null}
+                busy={act.busy}
+                disabled={!target}
+                onPress={() =>
+                  target &&
+                  act.go(async () => {
+                    await remote.run({ type: mode, champion: target.id, lock: true });
+                    if (mode === 'ban') play('ban');
+                  })
+                }
+              />
+            ) : (
+              <View style={waitBox}>
+                <Text style={{ color: locked ? C.gold : C.muted, fontWeight: '800' }}>{locked ? `${me?.champion} · ready` : 'Not your turn'}</Text>
+              </View>
+            )}
+          </View>
+        </View>
+      </View>
 
       {sheet === 'spells' ? (
         <SpellSheet onClose={() => setSheet(null)} remote={remote} spells={spells} current={[me?.spell1Id ?? 0, me?.spell2Id ?? 0]} />
@@ -258,3 +512,14 @@ export function ChampSelectView({ state, remote }: { state: AppState; remote: Re
     </View>
   );
 }
+
+const waitBox = {
+  height: 56, borderRadius: 16, borderWidth: 1, borderColor: C.border, backgroundColor: C.card,
+  alignItems: 'center' as const, justifyContent: 'center' as const,
+};
+
+const barBtn = {
+  height: 56, width: 64, borderRadius: 16, borderWidth: 1, borderColor: C.borderHi, backgroundColor: C.cardHi,
+  alignItems: 'center' as const, justifyContent: 'center' as const,
+};
+

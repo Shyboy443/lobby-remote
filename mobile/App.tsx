@@ -3,7 +3,7 @@ import { ActivityIndicator, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { useRemote } from './src/useRemote.ts';
-import { C } from './src/ui.tsx';
+import { Backdrop, C } from './src/ui.tsx';
 import { PairScreen } from './src/screens/PairScreen.tsx';
 import { MainScreen } from './src/screens/MainScreen.tsx';
 
@@ -26,10 +26,13 @@ function Root() {
 export default function App() {
   return (
     <SafeAreaProvider>
-      <SafeAreaView style={{ flex: 1, backgroundColor: C.bg }}>
+      <View style={{ flex: 1, backgroundColor: C.bg }}>
+        <Backdrop />
+        <SafeAreaView style={{ flex: 1 }}>
         <StatusBar style="light" />
         <Root />
-      </SafeAreaView>
+        </SafeAreaView>
+      </View>
     </SafeAreaProvider>
   );
 }

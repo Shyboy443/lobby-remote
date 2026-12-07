@@ -34,6 +34,10 @@ From then on, double-click `start.bat` and open the app on your phone. It reconn
 
 Modes: Ranked Solo/Duo, Ranked Flex, Normal Draft, Quickplay, ARAM, ARAM: Mayhem.
 
+**Sounds:** the app plays sounds for match found, your turn, lock in and bans. On iPhone, tap the screen once
+after opening the app (Safari only allows sound after a tap), and make sure the ring/silent switch is not on silent.
+Turn them off under the gear icon.
+
 **Not working?** Check that the phone is on the same Wi-Fi (not mobile data), that you allowed Node.js through
 the firewall, and that the `start.bat` window shows "League client found".
 

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, Text, TextInput, View } from 'react-native';
-import { Button, C, Card, Chip, ErrorText, s, useAction } from '../ui.tsx';
+import { Button, C, Card, Chip, ErrorText, FadeIn, Ripples, glow, s, useAction } from '../ui.tsx';
+import { play } from '../sound.ts';
 
 const input = {
   backgroundColor: C.bg, borderColor: C.border, borderWidth: 1, borderRadius: 12,
@@ -16,16 +17,27 @@ export function PairScreen({ initialUrl, onPair }: { initialUrl: string; onPair:
   const [password, setPassword] = useState('');
   const { busy, error, go } = useAction();
   const ready = url.trim().length > 0 && password.length >= 6;
-  const submit = () => ready && !busy && go(() => onPair(url, password));
+  const submit = () =>
+    ready && !busy && go(async () => {
+      await onPair(url, password);
+      play('paired');
+    });
 
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <ScrollView contentContainerStyle={{ padding: 20, gap: 20, flexGrow: 1, justifyContent: 'center' }} keyboardShouldPersistTaps="handled">
-        <View style={{ gap: 6 }}>
-          <Text style={[s.title, { fontSize: 30 }]}>Lobby Remote</Text>
+        <FadeIn style={{ alignItems: 'center', gap: 10 }}>
+          <View style={{ width: 120, height: 120, alignItems: 'center', justifyContent: 'center' }}>
+            <Ripples size={96} count={3} ms={3200} />
+            <View style={[{ width: 84, height: 84, borderRadius: 42, borderWidth: 3, borderColor: C.mint, backgroundColor: C.card, alignItems: 'center', justifyContent: 'center' }, glow(C.mint, 26, '88')]}>
+              <Text style={{ color: C.mint, fontSize: 30, fontWeight: '900', letterSpacing: 1 }}>LR</Text>
+            </View>
+          </View>
+          <Text style={[s.display, { fontSize: 30 }]}>Lobby Remote</Text>
           <Text style={s.muted}>Queue, accept and draft from your phone.</Text>
-        </View>
+        </FadeIn>
 
+        <FadeIn delay={120}>
         <Card>
           <Text style={s.h2}>Connect to your PC</Text>
 
@@ -55,7 +67,7 @@ export function PairScreen({ initialUrl, onPair }: { initialUrl: string; onPair:
           <TextInput
             value={password}
             onChangeText={(t) => setPassword(cleanPassword(t))}
-            placeholder="Password set on your PC"
+            placeholder="Your password"
             placeholderTextColor={C.muted}
             autoCapitalize="none"
             autoCorrect={false}
@@ -68,12 +80,13 @@ export function PairScreen({ initialUrl, onPair }: { initialUrl: string; onPair:
           />
 
           <ErrorText text={error} />
-          <Button title="Connect" big busy={busy} disabled={!ready} onPress={submit} />
+          <Button title="Connect" big pulse busy={busy} disabled={!ready} onPress={submit} />
           <Text style={s.muted}>
-            The password is the one you set on your PC with <Text style={{ color: C.text }}>serve --password</Text>. A one-time
-            code shown by the PC works here too.
+            Use the password you chose when you started Lobby Remote on your PC (start.bat). A one-time code shown by the PC
+            works here too.
           </Text>
         </Card>
+        </FadeIn>
       </ScrollView>
     </KeyboardAvoidingView>
   );

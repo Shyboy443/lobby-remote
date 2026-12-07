@@ -171,6 +171,8 @@ interface RunePage {
   isActive?: boolean;
   isEditable?: boolean;
   current?: boolean;
+  primaryStyleId?: number;
+  subStyleId?: number;
 }
 
 export class Commands {
@@ -346,10 +348,15 @@ export class Commands {
     }
   }
 
-  private async runePages(): Promise<{ id: number; name: string; active: boolean }[]> {
+  private async runePages(): Promise<{ id: number; name: string; active: boolean; primaryStyleId: number; subStyleId: number }[]> {
     const pages = await this.client.get<RunePage[]>('/lol-perks/v1/pages');
     // "current" is the page in use; "isActive" only means the page is valid.
-    return pages.map((p) => ({ id: p.id, name: p.name, active: Boolean(p.current) }));
+    // The style ids (Precision, Domination, ...) only pick the page's icon on the phone.
+    const styleId = (v: unknown) => (typeof v === 'number' && Number.isInteger(v) && v > 0 ? v : 0);
+    return pages.map((p) => ({
+      id: p.id, name: p.name, active: Boolean(p.current),
+      primaryStyleId: styleId(p.primaryStyleId), subStyleId: styleId(p.subStyleId),
+    }));
   }
 
   private async pickOrBan(type: 'pick' | 'ban', query: string | number, lock: boolean): Promise<unknown> {

@@ -1,0 +1,21 @@
+node_modules/
+*.log
+.env
+.expo/
+# signing files and generated native projects never go in git
+*.p8
+*.p12
+*.key
+*.cer
+*.csr
+*.mobileprovision
+mobile/ios/
+mobile/android/
+mobile/build/
+mobile/fastlane/report.xml
+
+# build output
+mobile/dist/
+pkg/
+*.zip
+relay/data/

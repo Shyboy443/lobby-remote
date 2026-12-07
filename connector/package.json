@@ -1,0 +1,26 @@
+{
+  "name": "league-remote-connector",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Desktop connector: talks to the local League client (LCU API) so a phone can control it.",
+  "type": "module",
+  "engines": {
+    "node": ">=23.6"
+  },
+  "bin": {
+    "lr": "src/cli.ts"
+  },
+  "scripts": {
+    "cli": "node src/cli.ts",
+    "test": "node --test --test-timeout=15000 \"test/*.test.ts\"",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/ws": "^8.5.12",
+    "typescript": "^5.8.0"
+  }
+}

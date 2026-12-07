@@ -1,0 +1,67 @@
+# Builds the iPhone app on a GitHub Mac and uploads it to TestFlight.
+# Run by .github/workflows/ios-testflight.yml after `expo prebuild` has made the ios/ folder.
+#
+# Needs these environment variables (GitHub secrets):
+#   ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8_BASE64   App Store Connect API key
+#   DIST_P12_BASE64, DIST_P12_PASSWORD             Apple Distribution certificate + private key
+#   APPLE_TEAM_ID                                  10-character team id
+
+require 'base64'
+require 'securerandom'
+require 'tmpdir'
+
+APP_ID = 'com.lobbyremote.phone'
+
+default_platform(:ios)
+
+platform :ios do
+  lane :beta do
+    ensure_env_vars(env_vars: %w[ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8_BASE64 DIST_P12_BASE64 DIST_P12_PASSWORD APPLE_TEAM_ID])
+
+    api_key = app_store_connect_api_key(
+      key_id: ENV['ASC_KEY_ID'],
+      issuer_id: ENV['ASC_ISSUER_ID'],
+      key_content: ENV['ASC_KEY_P8_BASE64'],
+      is_key_content_base64: true,
+    )
+
+    # a throwaway keychain holding the distribution certificate for this run only
+    keychain = 'ci-signing'
+    keychain_password = SecureRandom.hex(16)
+    create_keychain(name: keychain, password: keychain_password, default_keychain: true, unlock: true,
+                    timeout: 3600, lock_when_sleeps: false)
+    p12 = File.join(Dir.tmpdir, 'dist.p12')
+    File.binwrite(p12, Base64.decode64(ENV['DIST_P12_BASE64']))
+    import_certificate(certificate_path: p12, certificate_password: ENV['DIST_P12_PASSWORD'],
+                       keychain_name: keychain, keychain_password: keychain_password)
+    File.delete(p12)
+
+    # App Store provisioning profile (created in your Apple account if missing)
+    sigh(api_key: api_key, app_identifier: APP_ID)
+    profile = lane_context[SharedValues::SIGH_NAME]
+
+    ios_dir = File.expand_path('../ios', __dir__)
+    workspace = Dir[File.join(ios_dir, '*.xcworkspace')].first
+    project = Dir[File.join(ios_dir, '*.xcodeproj')].first
+    UI.user_error!('ios/ folder missing: run `npx expo prebuild --platform ios` first') unless workspace && project
+    scheme = File.basename(workspace, '.xcworkspace')
+
+    update_code_signing_settings(
+      use_automatic_signing: false, path: project, team_id: ENV['APPLE_TEAM_ID'], targets: [scheme],
+      code_sign_identity: 'Apple Distribution', profile_name: profile, bundle_identifier: APP_ID,
+    )
+
+    # every TestFlight upload needs a higher build number
+    build_number = latest_testflight_build_number(api_key: api_key, app_identifier: APP_ID, initial_build_number: 0) + 1
+    set_info_plist_value(path: File.join(ios_dir, scheme, 'Info.plist'), key: 'CFBundleVersion', value: build_number.to_s)
+
+    build_app(
+      workspace: workspace, scheme: scheme, configuration: 'Release', export_method: 'app-store',
+      output_directory: File.expand_path('../build', __dir__), output_name: 'LobbyRemote.ipa',
+      export_options: { provisioningProfiles: { APP_ID => profile } },
+    )
+
+    upload_to_testflight(api_key: api_key, skip_waiting_for_build_processing: true)
+    UI.success("Build #{build_number} uploaded. It shows in TestFlight after Apple finishes processing (5-30 min).")
+  end
+end

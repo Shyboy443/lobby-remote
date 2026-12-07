@@ -1,0 +1,258 @@
+// A small stand-in for the League client's local API, for tests.
+// Plain http/ws on 127.0.0.1 (the lockfile's protocol field says "http").
+
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { WebSocketServer, WebSocket } from 'ws';
+import type { Credentials } from '../src/discovery.ts';
+import type { ChampSelectSession } from '../src/champselect.ts';
+
+export interface RecordedRequest {
+  method: string;
+  path: string;
+  body: unknown;
+}
+
+export const CHAMPIONS = [
+  { id: -1, name: 'None', alias: 'None' },
+  { id: 62, name: 'Wukong', alias: 'MonkeyKing' },
+  { id: 64, name: 'Lee Sin', alias: 'LeeSin' },
+  { id: 157, name: 'Yasuo', alias: 'Yasuo' },
+  { id: 777, name: 'Yone', alias: 'Yone' },
+  { id: 412, name: 'Thresh', alias: 'Thresh' },
+  { id: 121, name: "Kha'Zix", alias: 'Khazix' },
+];
+
+// Shaped like the live client: one name can appear several times for different modes.
+export const SPELLS = [
+  { id: 4, name: 'Flash', gameModes: ['CLASSIC', 'ARAM', 'SWIFTPLAY'], iconPath: '/lol-game-data/assets/DATA/Spells/Icons2D/Summoner_flash.png' },
+  { id: 14, name: 'Ignite', gameModes: ['CLASSIC', 'ARAM', 'SWIFTPLAY'] },
+  { id: 11, name: 'Smite', gameModes: ['CLASSIC', 'SWIFTPLAY'] },
+  { id: 12, name: 'Teleport', gameModes: ['CLASSIC'] },
+  { id: 74, name: 'Flash', gameModes: ['JADE'] },
+  { id: 711, name: 'Smite', gameModes: ['JADE'] },
+  { id: 2202, name: 'Flash', gameModes: ['CHERRY'] },
+  { id: 2203, name: 'Flash', gameModes: [] },
+  { id: 4294967295, name: 'Primal Smite', gameModes: [] },
+];
+
+export function champSelectSession(): ChampSelectSession {
+  return {
+    localPlayerCellId: 2,
+    actions: [
+      [
+        { id: 1, actorCellId: 2, championId: 0, completed: false, isInProgress: true, type: 'ban' },
+        { id: 2, actorCellId: 7, championId: 0, completed: false, isInProgress: true, type: 'ban' },
+      ],
+      [{ id: 10, actorCellId: 2, championId: 0, completed: false, isInProgress: false, type: 'pick' }],
+    ],
+    myTeam: [
+      { cellId: 2, championId: 0, championPickIntent: 0, assignedPosition: 'jungle', gameName: 'Me' },
+      { cellId: 3, championId: 412, assignedPosition: 'utility', gameName: 'Mate' },
+    ],
+    theirTeam: [{ cellId: 7, championId: 157, assignedPosition: 'middle' }],
+    bans: { myTeamBans: [], theirTeamBans: [777] },
+    timer: { phase: 'BAN_PICK', adjustedTimeLeftInPhase: 25_400 },
+  };
+}
+
+export class FakeLcu {
+  readonly password = 'test-password';
+  readonly requests: RecordedRequest[] = [];
+  phase = 'None';
+  gameMode = 'CLASSIC';
+  lobby: Record<string, unknown> | null = null;
+  readyCheck: Record<string, unknown> | null = null;
+  session: ChampSelectSession | null = null;
+  pickable = [62, 64, 157, 412, 121];
+  bannable = [62, 64, 157, 777, 412, 121];
+  pages = [
+    { id: 101, name: 'Deathfire Touch', isEditable: true, current: true },
+    { id: 102, name: 'Blitz: Hextech Opener', isEditable: true, current: false },
+    { id: 103, name: 'Blitz: Conqueror', isEditable: true, current: false },
+  ];
+  selection: { spell1Id: number; spell2Id: number } | null = null;
+  /** Make the fake ignore spell changes (accept the request, change nothing). */
+  ignoreSpellChanges = false;
+  /** Like the real client just after a lobby opens: the next role change is overwritten by saved roles. */
+  overwriteNextRoles = false;
+
+  private server: http.Server;
+  private wss: WebSocketServer;
+  private sockets = new Map<WebSocket, Set<string>>();
+  port = 0;
+
+  constructor() {
+    this.server = http.createServer((req, res) => this.handle(req, res));
+    this.wss = new WebSocketServer({ noServer: true });
+    this.server.on('upgrade', (req, socket, head) => {
+      if (req.headers.authorization !== this.auth) {
+        socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+      this.wss.handleUpgrade(req, socket, head, (ws) => {
+        this.sockets.set(ws, new Set());
+        ws.send(''); // the real client sends an empty frame first
+        ws.on('message', (raw) => {
+          const msg = JSON.parse(String(raw));
+          if (msg[0] === 5) this.sockets.get(ws)?.add(msg[1]);
+        });
+        ws.on('close', () => this.sockets.delete(ws));
+      });
+    });
+  }
+
+  get auth(): string {
+    return 'Basic ' + Buffer.from(`riot:${this.password}`).toString('base64');
+  }
+
+  get creds(): Credentials {
+    return { pid: process.pid, port: this.port, password: this.password, protocol: 'http' };
+  }
+
+  async listen(port = 0): Promise<void> {
+    await new Promise<void>((r) => this.server.listen(port, '127.0.0.1', r));
+    this.port = (this.server.address() as AddressInfo).port;
+  }
+
+  /** Waits until a socket has subscribed to something. */
+  async waitForSubscriber(): Promise<void> {
+    for (let i = 0; i < 200; i++) {
+      for (const topics of this.sockets.values()) if (topics.size) return;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    throw new Error('no subscriber');
+  }
+
+  push(uri: string, eventType: string, data: unknown): void {
+    const topic = 'OnJsonApiEvent' + uri.replace(/\//g, '_');
+    const frame = JSON.stringify([8, topic, { uri, eventType, data }]);
+    for (const [ws, topics] of this.sockets) {
+      if (topics.has(topic) || topics.has('OnJsonApiEvent')) ws.send(frame);
+    }
+  }
+
+  /** Drops every socket, like the client quitting. */
+  dropSockets(): void {
+    for (const ws of this.sockets.keys()) ws.terminate();
+  }
+
+  async close(): Promise<void> {
+    this.dropSockets();
+    this.wss.close();
+    this.server.closeAllConnections();
+    await new Promise<void>((r) => this.server.close(() => r()));
+  }
+
+  private handle(req: http.IncomingMessage, res: http.ServerResponse): void {
+    const chunks: Buffer[] = [];
+    req.on('data', (c: Buffer) => chunks.push(c));
+    req.on('end', () => {
+      const text = Buffer.concat(chunks).toString('utf8');
+      const body = text ? JSON.parse(text) : undefined;
+      const method = req.method ?? 'GET';
+      const path = req.url ?? '/';
+      this.requests.push({ method, path, body });
+      const send = (status: number, data?: unknown) => {
+        res.writeHead(status, { 'Content-Type': 'application/json' });
+        res.end(data === undefined ? '' : JSON.stringify(data));
+      };
+      if (req.headers.authorization !== this.auth) return send(401, { message: 'bad auth' });
+      const notFound = () => send(404, { errorCode: 'RPC_ERROR', httpStatus: 404, message: 'Not found' });
+      const route = `${method} ${path}`;
+
+      switch (route) {
+        case 'GET /lol-gameflow/v1/gameflow-phase':
+          return send(200, this.phase);
+        case 'GET /lol-gameflow/v1/session':
+          return send(200, { phase: this.phase, gameData: { queue: { gameMode: this.gameMode } } });
+        case 'GET /lol-summoner/v1/current-summoner':
+          return send(200, { gameName: 'Tester', tagLine: 'EUW', summonerLevel: 200, profileIconId: 1 });
+        case 'GET /lol-lobby/v2/lobby':
+          return this.lobby ? send(200, this.lobby) : notFound();
+        case 'POST /lol-lobby/v2/lobby':
+          // like the real lobby, it carries chat credentials that must never leave the PC
+          this.lobby = {
+            gameConfig: { queueId: body.queueId },
+            members: [{ puuid: 'SECRET-PUUID' }],
+            localMember: { firstPositionPreference: 'JUNGLE', secondPositionPreference: 'MIDDLE', puuid: 'SECRET-PUUID' },
+            canStartActivity: true,
+            mucJwtDto: { jwt: 'SECRET-CHAT-JWT' },
+            multiUserChatPassword: 'SECRET-CHAT-JWT',
+          };
+          this.phase = 'Lobby';
+          return send(200, this.lobby);
+        case 'DELETE /lol-lobby/v2/lobby':
+          this.lobby = null;
+          this.phase = 'None';
+          return send(204);
+        case 'PUT /lol-lobby/v2/lobby/members/localMember/position-preferences': {
+          if (!this.lobby) return notFound();
+          const me = (this.lobby as { localMember: Record<string, unknown> }).localMember;
+          if (this.overwriteNextRoles) {
+            this.overwriteNextRoles = false;
+            me.firstPositionPreference = 'UTILITY';
+            me.secondPositionPreference = 'BOTTOM';
+          } else {
+            me.firstPositionPreference = body.firstPreference;
+            me.secondPositionPreference = body.secondPreference;
+          }
+          return send(201);
+        }
+        case 'POST /lol-lobby/v2/lobby/matchmaking/search':
+          this.phase = 'Matchmaking';
+          return send(204);
+        case 'DELETE /lol-lobby/v2/lobby/matchmaking/search':
+          this.phase = 'Lobby';
+          return send(204);
+        case 'GET /lol-matchmaking/v1/search':
+          return send(200, { timeInQueue: 12, estimatedQueueTime: 90, searchState: 'Searching' });
+        case 'GET /lol-matchmaking/v1/ready-check':
+          return this.readyCheck ? send(200, this.readyCheck) : notFound();
+        case 'POST /lol-matchmaking/v1/ready-check/accept':
+        case 'POST /lol-matchmaking/v1/ready-check/decline':
+          return this.phase === 'ReadyCheck' ? send(204) : notFound();
+        case 'GET /lol-champ-select/v1/session':
+          return this.session ? send(200, this.session) : notFound();
+        case 'GET /lol-champ-select/v1/pickable-champion-ids':
+          return send(200, this.pickable);
+        case 'GET /lol-champ-select/v1/bannable-champion-ids':
+          return send(200, this.bannable);
+        case 'PATCH /lol-champ-select/v1/session/my-selection': {
+          // Like the real client: answers 204 but ignores a selection it doesn't allow.
+          const me = this.session?.myTeam.find((p) => p.cellId === this.session!.localPlayerCellId);
+          const smite = [11, 711];
+          const allowed =
+            !this.ignoreSpellChanges &&
+            !(me?.assignedPosition === 'jungle' && !smite.includes(body.spell1Id) && !smite.includes(body.spell2Id));
+          if (allowed && me) {
+            this.selection = body;
+            me.spell1Id = body.spell1Id;
+            me.spell2Id = body.spell2Id;
+          }
+          return send(204);
+        }
+        case 'GET /lol-game-data/assets/v1/champion-summary.json':
+          return send(200, CHAMPIONS);
+        case 'GET /lol-game-data/assets/v1/summoner-spells.json':
+          return send(200, SPELLS);
+        case 'GET /lol-perks/v1/pages':
+          return send(200, this.pages);
+        case 'PUT /lol-perks/v1/currentpage':
+          for (const p of this.pages) p.current = p.id === body;
+          return send(204);
+      }
+
+      const m = path.match(/^\/lol-champ-select\/v1\/session\/actions\/(\d+)$/);
+      if (method === 'PATCH' && m && this.session) {
+        const action = this.session.actions.flat().find((a) => a.id === Number(m[1]));
+        if (!action) return notFound();
+        if (body.championId !== undefined) action.championId = body.championId;
+        if (body.completed) action.completed = true;
+        return send(204);
+      }
+      return notFound();
+    });
+  }
+}

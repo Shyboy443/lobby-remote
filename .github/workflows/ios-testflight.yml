@@ -1,0 +1,76 @@
+# Builds the phone app on a GitHub Mac and sends it to TestFlight.
+# Start it by hand: GitHub -> Actions -> "iPhone build (TestFlight)" -> Run workflow.
+# Secrets it needs are listed in mobile/fastlane/Fastfile.
+
+name: iPhone build (TestFlight)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-testflight
+  cancel-in-progress: false
+
+jobs:
+  ios:
+    runs-on: macos-latest
+    timeout-minutes: 75
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            mobile/package-lock.json
+
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Install packages (relay/connector for the app's tests, then the app)
+        run: |
+          npm ci --prefix ..
+          npm ci
+
+      - name: Check the app (types + tests)
+        run: |
+          npx tsc --noEmit
+          npm test
+
+      - name: Generate the Xcode project
+        run: npx expo prebuild --platform ios --clean
+        env:
+          CI: '1'
+
+      - name: Make sure fastlane is there
+        run: fastlane --version || brew install fastlane
+
+      - name: Build and upload to TestFlight
+        run: fastlane beta
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8_BASE64: ${{ secrets.ASC_KEY_P8_BASE64 }}
+          DIST_P12_BASE64: ${{ secrets.DIST_P12_BASE64 }}
+          DIST_P12_PASSWORD: ${{ secrets.DIST_P12_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          FASTLANE_SKIP_UPDATE_CHECK: '1'
+          FASTLANE_HIDE_CHANGELOG: '1'
+
+      - name: Keep the build log if it failed
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcode-build-logs
+          path: ~/Library/Logs/gym
+          if-no-files-found: ignore
+          retention-days: 7

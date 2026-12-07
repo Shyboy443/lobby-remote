@@ -1,0 +1,10 @@
+{
+  "name": "league-remote",
+  "private": true,
+  "type": "module",
+  "workspaces": ["connector", "relay"],
+  "scripts": {
+    "test": "npm test -w connector && npm test -w relay",
+    "typecheck": "npm run typecheck -w connector && npm run typecheck -w relay"
+  }
+}

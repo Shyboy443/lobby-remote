@@ -1,0 +1,104 @@
+// Trimmed views of the client's state for the phone. Raw client data must never
+// leave the PC: e.g. the lobby object carries chat login JWTs and player ids.
+// Everything sent to the relay goes through these functions.
+
+import type { GameData } from './gamedata.ts';
+import { findMyAction, type ChampSelectSession } from './champselect.ts';
+
+type Obj = Record<string, unknown>;
+const isObj = (v: unknown): v is Obj => !!v && typeof v === 'object' && !Array.isArray(v);
+const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
+
+export interface LobbyView {
+  queueId: number | null;
+  members: number;
+  isCustom: boolean;
+  canStartSearch: boolean;
+  myRoles: { first: string | null; second: string | null };
+}
+
+export function lobbyView(raw: unknown): LobbyView | null {
+  if (!isObj(raw)) return null;
+  const cfg = isObj(raw.gameConfig) ? raw.gameConfig : {};
+  const me = isObj(raw.localMember) ? raw.localMember : {};
+  return {
+    queueId: num(cfg.queueId),
+    members: Array.isArray(raw.members) ? raw.members.length : 0,
+    isCustom: cfg.isCustom === true,
+    canStartSearch: raw.canStartActivity === true,
+    myRoles: { first: str(me.firstPositionPreference) || null, second: str(me.secondPositionPreference) || null },
+  };
+}
+
+export interface SearchView {
+  state: string | null;
+  timeInQueue: number | null;
+  estimatedQueueTime: number | null;
+}
+
+export function searchView(raw: unknown): SearchView | null {
+  if (!isObj(raw)) return null;
+  return { state: str(raw.searchState), timeInQueue: num(raw.timeInQueue), estimatedQueueTime: num(raw.estimatedQueueTime) };
+}
+
+export interface ReadyCheckView {
+  state: string | null;
+  myResponse: string | null;
+  timer: number | null;
+}
+
+export function readyCheckView(raw: unknown): ReadyCheckView | null {
+  if (!isObj(raw)) return null;
+  return { state: str(raw.state), myResponse: str(raw.playerResponse), timer: num(raw.timer) };
+}
+
+export interface ChampSelectView {
+  myCellId: number;
+  myTurn: 'pick' | 'ban' | null;
+  timer: { phase: string; secondsLeft: number } | null;
+  myTeam: {
+    cellId: number; position: string; championId: number; champion: string; hoverId: number; name: string;
+    spell1Id: number; spell2Id: number;
+  }[];
+  theirTeam: { cellId: number; position: string; championId: number; champion: string }[];
+  bans: { mine: string[]; theirs: string[] };
+}
+
+export async function champSelectView(raw: unknown, data: GameData): Promise<ChampSelectView | null> {
+  if (!isObj(raw) || !Array.isArray(raw.actions)) return null;
+  const s = raw as unknown as ChampSelectSession;
+  const name = (id: number) => data.championName(id);
+  const myTurn = findMyAction(s, 'ban') ? 'ban' : findMyAction(s, 'pick') ? 'pick' : null;
+  return {
+    myCellId: s.localPlayerCellId,
+    myTurn,
+    timer: s.timer
+      ? { phase: s.timer.phase, secondsLeft: Math.max(0, Math.round(s.timer.adjustedTimeLeftInPhase / 1000)) }
+      : null,
+    myTeam: await Promise.all(
+      (s.myTeam ?? []).map(async (p) => ({
+        cellId: p.cellId,
+        position: p.assignedPosition ?? '',
+        championId: p.championId,
+        champion: await name(p.championId),
+        hoverId: p.championPickIntent ?? 0,
+        name: p.gameName ?? '',
+        spell1Id: p.spell1Id ?? 0,
+        spell2Id: p.spell2Id ?? 0,
+      })),
+    ),
+    theirTeam: await Promise.all(
+      (s.theirTeam ?? []).map(async (p) => ({
+        cellId: p.cellId,
+        position: p.assignedPosition ?? '',
+        championId: p.championId,
+        champion: await name(p.championId),
+      })),
+    ),
+    bans: {
+      mine: await Promise.all((s.bans?.myTeamBans ?? []).filter((id) => id > 0).map(name)),
+      theirs: await Promise.all((s.bans?.theirTeamBans ?? []).filter((id) => id > 0).map(name)),
+    },
+  };
+}

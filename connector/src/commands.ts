@@ -4,7 +4,7 @@
 
 import { LcuError, type LcuClient } from './lcu.ts';
 import { GameData } from './gamedata.ts';
-import { findMyAction, findMyPendingPick, type ChampSelectSession } from './champselect.ts';
+import { benchIds, findMyAction, findMyPendingPick, type ChampSelectSession } from './champselect.ts';
 import {
   champSelectView, lobbyView, readyCheckView, searchView,
   type ChampSelectView, type LobbyView, type ReadyCheckView, type SearchView,
@@ -63,11 +63,20 @@ export type Command =
   | { type: 'listRunePages' }
   | { type: 'listChampions' }
   | { type: 'listSpells' }
-  | { type: 'setRunePage'; page: string | number };
+  | { type: 'setRunePage'; page: string | number }
+  | { type: 'benchSwap'; champion: string | number }
+  | { type: 'reroll' }
+  | { type: 'trade'; cellId: number; action: TradeAction }
+  | { type: 'listSkins' }
+  | { type: 'setSkin'; skin: number };
+
+export type TradeAction = 'request' | 'accept' | 'decline' | 'cancel';
+const TRADE_ACTIONS: TradeAction[] = ['request', 'accept', 'decline', 'cancel'];
 
 export const COMMAND_TYPES = [
   'state', 'createLobby', 'leaveLobby', 'setRoles', 'startSearch', 'cancelSearch', 'accept', 'decline',
   'pick', 'lockIn', 'ban', 'setSpells', 'listRunePages', 'setRunePage', 'listChampions', 'listSpells',
+  'benchSwap', 'reroll', 'trade', 'listSkins', 'setSkin',
 ] as const;
 
 // ---- input checks ---------------------------------------------------------
@@ -120,7 +129,21 @@ export function parseCommand(input: unknown): Command {
     case 'listRunePages':
     case 'listChampions':
     case 'listSpells':
+    case 'reroll':
+    case 'listSkins':
       return { type: o.type };
+    case 'benchSwap':
+      return { type: 'benchSwap', champion: nameOrId(o.champion, 'champion') };
+    case 'trade': {
+      if (!Number.isInteger(o.cellId) || (o.cellId as number) < 0 || (o.cellId as number) > 20) {
+        throw new CommandError('"cellId" must be the seat number of a teammate');
+      }
+      if (!TRADE_ACTIONS.includes(o.action as TradeAction)) throw new CommandError(`"action" must be ${TRADE_ACTIONS.join(', ')}`);
+      return { type: 'trade', cellId: o.cellId as number, action: o.action as TradeAction };
+    }
+    case 'setSkin':
+      if (!Number.isInteger(o.skin) || (o.skin as number) <= 0) throw new CommandError('"skin" must be a skin id');
+      return { type: 'setSkin', skin: o.skin as number };
     case 'createLobby':
       parseQueue(o.queue);
       return { type: 'createLobby', queue: o.queue as string | number };
@@ -163,6 +186,15 @@ async function session(client: LcuClient): Promise<ChampSelectSession> {
   const s = await getOrNull<ChampSelectSession>(client, '/lol-champ-select/v1/session');
   if (!s) throw new CommandError('Not in champ select');
   return s;
+}
+
+interface SkinItem {
+  id: number;
+  name?: string;
+  unlocked?: boolean;
+  disabled?: boolean;
+  tilePath?: string;
+  splashPath?: string;
 }
 
 interface RunePage {
@@ -278,6 +310,49 @@ export class Commands {
         return { spell1: s1.name, spell2: s2.name };
       }
 
+      case 'benchSwap': {
+        const s = await session(c);
+        const bench = benchIds(s);
+        if (!s.benchEnabled) throw new CommandError("This mode has no champion bench");
+        const champ = await this.data.champion(cmd.champion);
+        if (!bench.includes(champ.id)) throw new CommandError(`${champ.name} is not on the bench any more`);
+        await c.post(`/lol-champ-select/v1/session/bench/swap/${champ.id}`);
+        return { champion: champ.name };
+      }
+
+      case 'reroll': {
+        const s = await session(c);
+        if (!s.allowRerolling) throw new CommandError("This mode doesn't allow rerolls");
+        if (!(Number(s.rerollsRemaining) > 0)) throw new CommandError('No rerolls left');
+        await c.post('/lol-champ-select/v1/session/my-selection/reroll');
+        return { ok: true };
+      }
+
+      case 'trade': {
+        const s = await session(c);
+        const t = (s.trades ?? []).find((x) => x.cellId === cmd.cellId);
+        if (!t) throw new CommandError("You can't trade with that player");
+        const need: Record<TradeAction, string> = { request: 'AVAILABLE', accept: 'RECEIVED', decline: 'RECEIVED', cancel: 'SENT' };
+        if (String(t.state).toUpperCase() !== need[cmd.action]) {
+          const now = String(t.state).toLowerCase();
+          throw new CommandError(cmd.action === 'request' ? `That trade isn't possible right now (${now})` : `There is no trade to ${cmd.action} (${now})`);
+        }
+        await c.post(`/lol-champ-select/v1/session/trades/${t.id}/${cmd.action}`);
+        return { ok: true };
+      }
+
+      case 'listSkins':
+        return this.skins();
+
+      case 'setSkin': {
+        const s = await session(c);
+        if (s.allowSkinSelection === false) throw new CommandError("Skins can't be chosen right now");
+        const skin = (await this.skins()).find((x) => x.id === cmd.skin);
+        if (!skin) throw new CommandError("You don't own that skin for this champion");
+        await c.patch('/lol-champ-select/v1/session/my-selection', { selectedSkinId: skin.id });
+        return { skin: skin.name };
+      }
+
       case 'listRunePages':
         return this.runePages();
 
@@ -346,6 +421,16 @@ export class Commands {
       if (!s || Date.now() >= until) return false;
       await new Promise((r) => setTimeout(r, 200));
     }
+  }
+
+  /** Owned skins of your current champion (the client's skin carousel), with art paths for the phone. */
+  private async skins(): Promise<{ id: number; name: string; tile: string | null; splash: string | null }[]> {
+    const raw = await getOrNull<SkinItem[]>(this.client, '/lol-champ-select/v1/skin-carousel-skins');
+    const art = (p: unknown) =>
+      typeof p === 'string' && p ? p.replace(/^\/lol-game-data\/assets\//i, '').toLowerCase() : null;
+    return (raw ?? [])
+      .filter((k) => Number.isInteger(k.id) && k.unlocked && !k.disabled)
+      .map((k) => ({ id: k.id, name: String(k.name ?? ''), tile: art(k.tilePath), splash: art(k.splashPath) }));
   }
 
   private async runePages(): Promise<{ id: number; name: string; active: boolean; primaryStyleId: number; subStyleId: number }[]> {

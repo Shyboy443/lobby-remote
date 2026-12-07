@@ -1,6 +1,6 @@
 // A pretend League client for working on the phone app without a real game.
 // It writes a lockfile for the connector and changes phase when you type:
-//   none | lobby | search | ready | champ | pick | game | quit
+//   none | lobby | search | ready | champ | pick | aram | offer | game | quit
 //
 //   node scripts/demo-client.ts            (prints the lockfile path)
 //   LEAGUE_LOCKFILE=<that path> node src/cli.ts serve --relay ws://localhost:8787/ws
@@ -11,7 +11,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { FakeLcu, champSelectSession } from '../test/fake-lcu.ts';
+import { FakeLcu, aramSession, champSelectSession } from '../test/fake-lcu.ts';
 
 const fake = new FakeLcu();
 await fake.listen();
@@ -19,7 +19,7 @@ const lockfile = path.join(os.tmpdir(), `league-remote-demo-${process.pid}.lockf
 fs.writeFileSync(lockfile, `LeagueClient:${process.pid}:${fake.port}:${fake.password}:http`);
 console.log(`demo client on port ${fake.port}`);
 console.log(`LEAGUE_LOCKFILE=${lockfile}`);
-console.log('type: none | lobby | search | ready | champ | pick | game | quit');
+console.log('type: none | lobby | search | ready | champ | pick | aram | offer | game | quit');
 
 const pushPhase = () => fake.push('/lol-gameflow/v1/gameflow-phase', 'Update', fake.phase);
 
@@ -92,6 +92,20 @@ function setPhase(word: string): void {
       s.timer = { phase: 'BAN_PICK', adjustedTimeLeftInPhase: 30_000 };
       break;
     }
+    case 'aram':
+      // ARAM: Mayhem champ select: champions handed out, bench, reroll, trades, skins
+      fake.phase = 'ChampSelect';
+      fake.gameMode = 'KIWI';
+      fake.session = aramSession();
+      if (fake.lobby) (fake.lobby as { gameConfig: { queueId: number } }).gameConfig.queueId = 2400;
+      break;
+    case 'offer': {
+      // a teammate offers you a trade
+      const t = fake.session?.trades?.find((x) => x.cellId === 1);
+      if (!t) return console.log('type aram first');
+      t.state = 'RECEIVED';
+      break;
+    }
     case 'game':
       Object.assign(fake, { phase: 'InProgress', session: null, readyCheck: null });
       break;
@@ -102,7 +116,7 @@ function setPhase(word: string): void {
       });
       return;
     default:
-      return console.log('type: none | lobby | search | ready | champ | pick | game | quit');
+      return console.log('type: none | lobby | search | ready | champ | pick | aram | offer | game | quit');
   }
   pushPhase();
   syncChampSelect();

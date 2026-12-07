@@ -3,7 +3,9 @@
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { FakeLcu, champSelectSession } from './fake-lcu.ts';
+import { FakeLcu, aramSession, champSelectSession } from './fake-lcu.ts';
+import { champSelectView } from '../src/views.ts';
+import { GameData } from '../src/gamedata.ts';
 import { LcuClient, LcuError } from '../src/lcu.ts';
 import { Commands, CommandError } from '../src/commands.ts';
 import { Connector } from '../src/connector.ts';
@@ -186,6 +188,61 @@ test('state summarises champ select with names', async () => {
   assert.equal(cs.myTeam[1].champion, 'Thresh');
   assert.equal(cs.theirTeam[0].champion, 'Yasuo');
   assert.deepEqual(cs.bans, { mine: [], theirs: ['Yone'] });
+});
+
+test('ARAM: bench swap, reroll, trades and skins', async () => {
+  fake.phase = 'ChampSelect';
+  fake.gameMode = 'KIWI';
+  fake.session = aramSession();
+
+  // what the phone sees
+  const view = (await champSelectView(fake.session, new GameData(new LcuClient(fake.creds))))!;
+  assert.equal(view.myTurn, null);
+  assert.deepEqual(view.aram, {
+    bench: [{ id: 157, name: 'Yasuo' }, { id: 412, name: 'Thresh' }, { id: 777, name: 'Yone' }], rerolls: 1, canReroll: true,
+  });
+  assert.deepEqual(view.trades, [{ cellId: 0, state: 'available' }, { cellId: 1, state: 'received' }]);
+  assert.equal(view.myTeam.find((m) => m.cellId === 4)?.skinId, 254000);
+
+  // bench: only champions actually on it
+  await assert.rejects(cmds.run({ type: 'benchSwap', champion: 'wukong' }), /not on the bench/);
+  assert.deepEqual(await cmds.run({ type: 'benchSwap', champion: 'thresh' }), { champion: 'Thresh' });
+  assert.equal(fake.session.myTeam.find((m) => m.cellId === 4)?.championId, 412);
+  assert.ok(fake.session.benchChampions!.some((b) => b.championId === 254), 'Vi went back to the bench');
+
+  // reroll uses up the reroll
+  await cmds.run({ type: 'reroll' });
+  await assert.rejects(cmds.run({ type: 'reroll' }), /No rerolls left/);
+
+  // trades follow their state
+  await assert.rejects(cmds.run({ type: 'trade', cellId: 2, action: 'request' }), /isn't possible/);
+  await assert.rejects(cmds.run({ type: 'trade', cellId: 0, action: 'accept' }), /no trade to accept/);
+  await assert.rejects(cmds.run({ type: 'trade', cellId: 9, action: 'request' }), /can't trade/);
+  await assert.rejects(cmds.run({ type: 'trade', cellId: 0, action: 'steal' }), /"action" must be/);
+  await cmds.run({ type: 'trade', cellId: 0, action: 'request' });
+  await cmds.run({ type: 'trade', cellId: 1, action: 'accept' });
+  assert.deepEqual(writes().filter((r) => r.path.includes('/trades/')).map((r) => r.path), [
+    '/lol-champ-select/v1/session/trades/31/request',
+    '/lol-champ-select/v1/session/trades/32/accept',
+  ]);
+
+  // skins: owned ones only, art paths ready for the phone
+  const skins = (await cmds.run({ type: 'listSkins' })) as { id: number; name: string; tile: string | null }[];
+  assert.deepEqual(skins.map((k) => k.id), [121000, 121005]);
+  assert.equal(skins[1].tile, 'assets/characters/x/skins/skin5/images/x_splash_tile_5.jpg');
+  await assert.rejects(cmds.run({ type: 'setSkin', skin: 121009 }), /don't own/);
+  assert.deepEqual(await cmds.run({ type: 'setSkin', skin: 121005 }), { skin: 'Officer Skin' });
+  assert.equal(fake.session.myTeam.find((m) => m.cellId === 4)?.selectedSkinId, 121005);
+});
+
+test('draft modes have no bench: ARAM commands refuse', async () => {
+  fake.phase = 'ChampSelect';
+  fake.session = champSelectSession();
+  const view = (await champSelectView(fake.session, new GameData(new LcuClient(fake.creds))))!;
+  assert.equal(view.aram, null);
+  assert.deepEqual(view.trades, []);
+  await assert.rejects(cmds.run({ type: 'benchSwap', champion: 'yasuo' }), /no champion bench/);
+  await assert.rejects(cmds.run({ type: 'reroll' }), /doesn't allow rerolls/);
 });
 
 test('connector: waits for the client, receives events, reconnects after a restart', async () => {

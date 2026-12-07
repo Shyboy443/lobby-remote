@@ -7,7 +7,7 @@ import {
   Button, C, CLASS_ICON, ErrorText, FadeIn, Icon, Pressy, ROLE_ICON, Shade, Thumb, glow, s, useAction, useEnter, useLoop, useNow,
 } from '../ui.tsx';
 import {
-  ROLES, championIcon, championSplash, roleLabel, runeStyleIcon, RUNE_STYLE_COLOR, secondsLeft, spellIcon,
+  ROLES, assetUrl, championIcon, championSplash, roleLabel, runeStyleIcon, RUNE_STYLE_COLOR, secondsLeft, spellIcon,
   type AppState, type TeamMember,
 } from '../logic.ts';
 import { useChampInfo, type ChampInfo } from '../champData.ts';
@@ -16,14 +16,17 @@ import type { Remote } from '../useRemote.ts';
 
 interface Champ { id: number; name: string; pickable: boolean; bannable: boolean }
 interface Spell { id: number; name: string; icon: string | null }
+interface Skin { id: number; name: string; tile: string | null; splash: string | null }
+type TradeState = 'available' | 'sent' | 'received';
 interface RunePage { id: number; name: string; active: boolean; primaryStyleId?: number; subStyleId?: number }
 
 const roleKeyOf = (position: string | null | undefined) => ROLES.find((r) => r.api === position?.toUpperCase())?.key;
 
 // ---- team rows ---------------------------------------------------------------------------------
 
-function Member({ m, mine, enemy, spells, names, index }: {
+function Member({ m, mine, enemy, spells, names, index, trade, onTrade }: {
   m: TeamMember; mine: boolean; enemy?: boolean; spells: Map<number, Spell>; names: Map<number, string>; index: number;
+  trade?: TradeState; onTrade?: () => void;
 }) {
   const shown = m.championId || m.hoverId || 0;
   const s1 = m.spell1Id ? spells.get(m.spell1Id) : undefined;
@@ -60,6 +63,7 @@ function Member({ m, mine, enemy, spells, names, index }: {
             </Text>
           </View>
         </View>
+        {trade === 'available' || trade === 'sent' ? <TradeButton sent={trade === 'sent'} onPress={onTrade} /> : null}
         {!enemy && (s1 || s2) ? (
           <View style={{ gap: 2 }}>
             <Thumb uri={spellIcon(s1?.icon)} size={15} />
@@ -68,6 +72,105 @@ function Member({ m, mine, enemy, spells, names, index }: {
         ) : null}
       </View>
     </FadeIn>
+  );
+}
+
+/** Small round "swap" button on a teammate: offer them a trade (or cancel the one you sent). */
+function TradeButton({ sent, onPress }: { sent: boolean; onPress?: () => void }) {
+  const v = useLoop(900, true);
+  return (
+    <Pressy
+      onPress={onPress}
+      sound="select"
+      accessibilityLabel={sent ? 'Cancel trade offer' : 'Offer a trade'}
+      style={[
+        { width: 30, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center', borderWidth: 1 },
+        sent ? { borderColor: C.gold, backgroundColor: `${C.gold}22` } : { borderColor: C.cyan, backgroundColor: `${C.cyan}1a` },
+      ]}
+    >
+      <Animated.Text style={{ color: sent ? C.gold : C.cyan, fontWeight: '900', fontSize: 14, opacity: sent ? v.interpolate({ inputRange: [0, 1], outputRange: [1, 0.35] }) : 1 }}>
+        {sent ? '…' : '⇄'}
+      </Animated.Text>
+    </Pressy>
+  );
+}
+
+/** A teammate offers to trade champions with you. */
+function TradeOffer({ from, mine, onAnswer, busy }: { from: TeamMember; mine: TeamMember | undefined; onAnswer: (accept: boolean) => void; busy: boolean }) {
+  const v = useLoop(1100, true);
+  return (
+    <FadeIn y={-12} scale={0.95}>
+      <Animated.View
+        style={[
+          { borderRadius: 18, borderWidth: 1, borderColor: C.cyan, backgroundColor: '#0B2233', padding: 14, gap: 12 },
+          glow(C.cyan, 18, '55'),
+          { transform: [{ scale: v.interpolate({ inputRange: [0, 1], outputRange: [1, 1.015] }) }] },
+        ]}
+      >
+        <View style={[s.row, { justifyContent: 'center', gap: 14 }]}>
+          <Thumb uri={championIcon(from.championId)} size={48} round style={{ borderWidth: 2, borderColor: C.cyan }} />
+          <Text style={{ color: C.cyan, fontSize: 22, fontWeight: '900' }}>⇄</Text>
+          <Thumb uri={championIcon(mine?.championId ?? 0)} size={48} round style={{ borderWidth: 2, borderColor: C.mint }} />
+        </View>
+        <Text style={[s.body, { textAlign: 'center' }]}>
+          <Text style={{ fontWeight: '900' }}>{from.name || 'A teammate'}</Text> wants to trade their{' '}
+          <Text style={{ color: C.cyan, fontWeight: '800' }}>{from.champion}</Text> for your{' '}
+          <Text style={{ color: C.mint, fontWeight: '800' }}>{mine?.champion}</Text>
+        </Text>
+        <View style={{ flexDirection: 'row', gap: 10 }}>
+          <Button title="Decline" kind="secondary" sound="cancel" disabled={busy} style={{ flex: 1 }} onPress={() => onAnswer(false)} />
+          <Button title="Accept" pulse sound={null} busy={busy} style={{ flex: 1 }} onPress={() => onAnswer(true)} />
+        </View>
+      </Animated.View>
+    </FadeIn>
+  );
+}
+
+/** The shared ARAM bench: tap a champion to swap yours for it. */
+function Bench({ bench, onSwap, busyId, width }: { bench: { id: number; name: string }[]; onSwap: (id: number) => void; busyId: number | null; width: number }) {
+  const slots = Math.max(10, bench.length);
+  const size = Math.floor((Math.min(width, 640) - 32 - 4 * 8) / 5);
+  return (
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+      {Array.from({ length: slots }, (_, i) => {
+        const c = bench[i];
+        if (!c) {
+          return <View key={`empty-${i}`} style={{ width: size, height: size, borderRadius: 12, borderWidth: 1, borderColor: C.border, backgroundColor: 'rgba(255,255,255,0.03)' }} />;
+        }
+        return (
+          <FadeIn key={c.id} scale={0.6} y={0} delay={i * 30}>
+            <Pressy onPress={() => onSwap(c.id)} sound="select" scaleTo={0.88} accessibilityLabel={`Swap for ${c.name}`} disabled={busyId != null}>
+              <View style={[{ borderRadius: 12 }, glow(C.cyan, 10, '44')]}>
+                <Thumb uri={championIcon(c.id)} size={size} style={{ borderWidth: 2, borderColor: busyId === c.id ? C.mint : `${C.cyan}88`, borderRadius: 12 }} />
+              </View>
+            </Pressy>
+          </FadeIn>
+        );
+      })}
+    </View>
+  );
+}
+
+/** Your owned skins for the champion you have; tap to wear one. */
+function SkinCarousel({ skins, selected, onPick }: { skins: Skin[]; selected: number; onPick: (s: Skin) => void }) {
+  return (
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10, paddingRight: 8 }}>
+      {skins.map((k, i) => {
+        const on = k.id === selected || (!selected && i === 0);
+        return (
+          <FadeIn key={k.id} delay={i * 40} y={0} scale={0.85}>
+            <Pressy onPress={() => onPick(k)} sound="hover" scaleTo={0.93} accessibilityLabel={k.name} accessibilityState={{ selected: on }} style={{ width: 92, gap: 4 }}>
+              <View style={[{ borderRadius: 12 }, on ? glow(C.gold, 14, '88') : null]}>
+                <Thumb uri={assetUrl(k.tile)} size={92} style={{ borderWidth: 2, borderColor: on ? C.gold : C.border, borderRadius: 12 }} />
+              </View>
+              <Text style={[s.muted, { fontSize: 10, color: on ? C.gold : C.muted, fontWeight: on ? '800' : '500' }]} numberOfLines={1}>
+                {k.name === 'default' ? 'Default' : k.name}
+              </Text>
+            </Pressy>
+          </FadeIn>
+        );
+      })}
+    </ScrollView>
   );
 }
 
@@ -244,9 +347,12 @@ function Tile({ c, size, active, color, onPress, index }: {
 }
 
 /** Full-width splash of the champion you just locked in. */
-function LockedHero({ info, name }: { info: ChampInfo | undefined; name: string }) {
+function LockedHero({ info, name, label = 'Locked in', splash }: { info: ChampInfo | undefined; name: string; label?: string; splash?: string | null }) {
   const v = useEnter(0);
   const shimmer = useLoop(2600, true);
+  // a skin splash that fails to load falls back to the champion's default art
+  const [failedUri, setFailedUri] = useState<string | null>(null);
+  const uri = splash && splash !== failedUri ? splash : championSplash(info?.alias);
   return (
     <Animated.View
       style={[
@@ -255,16 +361,18 @@ function LockedHero({ info, name }: { info: ChampInfo | undefined; name: string 
         { opacity: v.interpolate({ inputRange: [0, 1], outputRange: [0, 1], extrapolate: 'clamp' }), transform: [{ scale: v.interpolate({ inputRange: [0, 1], outputRange: [1.08, 1] }) }] },
       ]}
     >
-      {info ? (
+      {uri ? (
         <Animated.Image
-          source={{ uri: championSplash(info.alias) ?? undefined }}
+          key={uri}
+          source={{ uri }}
+          onError={() => setFailedUri(splash ?? null)}
           style={[StyleSheet.absoluteFill, { transform: [{ scale: shimmer.interpolate({ inputRange: [0, 1], outputRange: [1.05, 1.12] }) }] }]}
           resizeMode="cover"
         />
       ) : null}
       <Shade from={0} to={0.95} />
       <View style={{ flex: 1, justifyContent: 'flex-end', padding: 16 }}>
-        <Text style={[s.label, { color: C.gold }]}>Locked in</Text>
+        <Text style={[s.label, { color: C.gold }]}>{label}</Text>
         <Text style={[s.display, { fontSize: 28 }]}>{name}</Text>
       </View>
     </Animated.View>
@@ -282,6 +390,46 @@ export function ChampSelectView({ state, remote }: { state: AppState; remote: Re
   const mode = cs.myTurn; // 'pick' | 'ban' | null
   const locked = !!me?.championId;
   const info = useChampInfo();
+  const aram = cs.aram ?? null;
+  const trades = cs.trades ?? [];
+  const tradeOf = (cellId: number) => trades.find((t) => t.cellId === cellId)?.state;
+  const offer = trades.find((t) => t.state === 'received');
+  const offerFrom = offer ? cs.myTeam.find((m) => m.cellId === offer.cellId) : undefined;
+  const aramAct = useAction();
+  const [swapping, setSwapping] = useState<number | null>(null);
+  const [skins, setSkins] = useState<Skin[]>([]);
+  const myChamp = me?.championId ?? 0;
+  // your skins change with your champion (bench swap, reroll, trade)
+  useEffect(() => {
+    if (!myChamp || cs.canChooseSkin === false) return;
+    let live = true;
+    void remote.run<Skin[]>({ type: 'listSkins' }).then((k) => live && setSkins(k), () => live && setSkins([]));
+    return () => {
+      live = false;
+    };
+  }, [myChamp, cs.canChooseSkin]); // eslint-disable-line react-hooks/exhaustive-deps
+  const shownSkins = skins.filter((k) => Math.floor(k.id / 1000) === myChamp);
+  const mySkin = shownSkins.find((k) => k.id === me?.skinId);
+  useEffect(() => {
+    if (offer) play('turn');
+  }, [offer?.cellId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const swap = (id: number) => {
+    setSwapping(id);
+    void aramAct.go(async () => {
+      try {
+        await remote.run({ type: 'benchSwap', champion: id });
+        play('lockIn');
+      } finally {
+        setSwapping(null);
+      }
+    });
+  };
+  const trade = (cellId: number, action: 'request' | 'accept' | 'decline' | 'cancel') =>
+    aramAct.go(async () => {
+      await remote.run({ type: 'trade', cellId, action });
+      if (action === 'accept') play('lockIn');
+    });
 
   const [champs, setChamps] = useState<Champ[] | null>(null);
   const [spells, setSpells] = useState<Spell[]>([]);
@@ -350,8 +498,8 @@ export function ChampSelectView({ state, remote }: { state: AppState; remote: Re
     void act.go(() => remote.run({ type: mode === 'ban' ? 'ban' : 'pick', champion: c.id, lock: false }));
   };
 
-  const banner = mode === 'ban' ? 'Ban a champion' : mode === 'pick' ? 'Pick your champion' : locked ? 'Prepare your loadout' : 'Waiting for others';
-  const color = mode === 'ban' ? C.danger : mode === 'pick' ? C.mint : locked ? C.gold : C.muted;
+  const banner = mode === 'ban' ? 'Ban a champion' : mode === 'pick' ? 'Pick your champion' : aram ? 'Random champions' : locked ? 'Prepare your loadout' : 'Waiting for others';
+  const color = mode === 'ban' ? C.danger : mode === 'pick' ? C.mint : aram ? C.cyan : locked ? C.gold : C.muted;
   const phaseName = cs.timer?.phase ? cs.timer.phase.replace(/_/g, ' ').toLowerCase() : 'champ select';
   // timer bar: share of the longest time seen in this phase
   const [maxFor, setMaxFor] = useState({ phase: cs.timer?.phase, max: left ?? 0 });
@@ -371,7 +519,7 @@ export function ChampSelectView({ state, remote }: { state: AppState; remote: Re
             <View style={[s.row, { justifyContent: 'space-between' }]}>
               <View style={{ flex: 1 }}>
                 <Text style={[s.display, { fontSize: 20, color }]}>{banner}</Text>
-                <Text style={s.muted}>{phaseName}</Text>
+                <Text style={s.muted}>{aram ? 'Swap from the bench, reroll or trade' : phaseName}</Text>
               </View>
               <Animated.Text
                 style={[
@@ -388,7 +536,53 @@ export function ChampSelectView({ state, remote }: { state: AppState; remote: Re
           </View>
         </FadeIn>
 
-        {locked && me ? <LockedHero info={info.get(me.championId)} name={me.champion} /> : null}
+        {offer && offerFrom ? (
+          <TradeOffer key={offer.cellId} from={offerFrom} mine={me} busy={aramAct.busy} onAnswer={(yes) => trade(offer.cellId, yes ? 'accept' : 'decline')} />
+        ) : null}
+
+        {locked && me ? (
+          <LockedHero
+            key={me.championId}
+            info={info.get(me.championId)}
+            name={mySkin && mySkin.name !== 'default' ? mySkin.name : me.champion}
+            label={aram ? 'Your champion' : 'Locked in'}
+            splash={assetUrl(mySkin?.splash)}
+          />
+        ) : null}
+
+        <ErrorText text={aramAct.error} />
+
+        {aram ? (
+          <FadeIn delay={60} style={{ gap: 10 }}>
+            <View style={[s.row, { justifyContent: 'space-between' }]}>
+              <Text style={[s.label, { color: C.cyan }]}>Available champions</Text>
+              {aram.canReroll ? (
+                <Pressy
+                  onPress={() => aramAct.go(async () => { await remote.run({ type: 'reroll' }); play('queue'); })}
+                  disabled={aramAct.busy}
+                  sound="select"
+                  accessibilityLabel="Reroll"
+                  style={[s.row, { gap: 6, paddingHorizontal: 12, paddingVertical: 7, borderRadius: 999, borderWidth: 1, borderColor: C.gold, backgroundColor: `${C.gold}1a` }]}
+                >
+                  <Text style={{ color: C.gold, fontWeight: '900', fontSize: 13 }}>⟳ Reroll · {aram.rerolls}</Text>
+                </Pressy>
+              ) : null}
+            </View>
+            {aram.bench.length ? null : <Text style={s.muted}>No champions on the bench yet.</Text>}
+            <Bench bench={aram.bench} onSwap={swap} busyId={swapping} width={width} />
+          </FadeIn>
+        ) : null}
+
+        {locked && cs.canChooseSkin !== false && shownSkins.length > 1 ? (
+          <FadeIn delay={90} style={{ gap: 10 }}>
+            <Text style={[s.label, { color: C.gold }]}>Skins</Text>
+            <SkinCarousel
+              skins={shownSkins}
+              selected={me?.skinId ?? 0}
+              onPick={(k) => aramAct.go(async () => { await remote.run({ type: 'setSkin', skin: k.id }); play('accept'); })}
+            />
+          </FadeIn>
+        ) : null}
 
         {/* teams */}
         <View style={{ flexDirection: 'row', gap: 8 }}>
@@ -397,7 +591,16 @@ export function ChampSelectView({ state, remote }: { state: AppState; remote: Re
               <Text style={[s.label, { color: C.mint }]}>Your team</Text>
             </View>
             {cs.myTeam.map((m, i) => (
-              <Member key={m.cellId} index={i} m={m} mine={m.cellId === cs.myCellId} spells={spellMap} names={nameMap} />
+              <Member
+                key={m.cellId}
+                index={i}
+                m={m}
+                mine={m.cellId === cs.myCellId}
+                spells={spellMap}
+                names={nameMap}
+                trade={tradeOf(m.cellId)}
+                onTrade={() => trade(m.cellId, tradeOf(m.cellId) === 'sent' ? 'cancel' : 'request')}
+              />
             ))}
           </View>
           <View style={{ width: 1, backgroundColor: C.border }} />

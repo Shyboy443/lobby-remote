@@ -21,6 +21,9 @@ export const CHAMPIONS = [
   { id: 777, name: 'Yone', alias: 'Yone' },
   { id: 412, name: 'Thresh', alias: 'Thresh' },
   { id: 121, name: "Kha'Zix", alias: 'Khazix' },
+  { id: 99, name: 'Lux', alias: 'Lux' },
+  { id: 37, name: 'Sona', alias: 'Sona' },
+  { id: 254, name: 'Vi', alias: 'Vi' },
 ];
 
 // Shaped like the live client: one name can appear several times for different modes.
@@ -53,6 +56,33 @@ export function champSelectSession(): ChampSelectSession {
     theirTeam: [{ cellId: 7, championId: 157, assignedPosition: 'middle' }],
     bans: { myTeamBans: [], theirTeamBans: [777] },
     timer: { phase: 'BAN_PICK', adjustedTimeLeftInPhase: 25_400 },
+  };
+}
+
+/** ARAM: Mayhem style: champions are handed out, with a shared bench, rerolls and trades. */
+export function aramSession(): ChampSelectSession {
+  return {
+    localPlayerCellId: 4,
+    actions: [],
+    myTeam: [
+      { cellId: 0, championId: 99, gameName: 'Lulu and Pix' },
+      { cellId: 1, championId: 37, gameName: 'Aspent' },
+      { cellId: 2, championId: 64, gameName: 'Asura' },
+      { cellId: 4, championId: 254, gameName: 'Me', selectedSkinId: 254000 },
+    ],
+    theirTeam: [],
+    bans: { myTeamBans: [], theirTeamBans: [] },
+    timer: { phase: 'BAN_PICK', adjustedTimeLeftInPhase: 45_000 },
+    benchEnabled: true,
+    benchChampions: [{ championId: 157 }, { championId: 412 }, { championId: 777 }],
+    allowRerolling: true,
+    rerollsRemaining: 1,
+    trades: [
+      { id: 31, cellId: 0, state: 'AVAILABLE' },
+      { id: 32, cellId: 1, state: 'RECEIVED' },
+      { id: 33, cellId: 2, state: 'BUSY' },
+    ],
+    allowSkinSelection: true,
   };
 }
 
@@ -145,6 +175,10 @@ export class FakeLcu {
     await new Promise<void>((r) => this.server.close(() => r()));
   }
 
+  private me() {
+    return this.session?.myTeam.find((p) => p.cellId === this.session!.localPlayerCellId);
+  }
+
   private handle(req: http.IncomingMessage, res: http.ServerResponse): void {
     const chunks: Buffer[] = [];
     req.on('data', (c: Buffer) => chunks.push(c));
@@ -219,9 +253,34 @@ export class FakeLcu {
           return send(200, this.pickable);
         case 'GET /lol-champ-select/v1/bannable-champion-ids':
           return send(200, this.bannable);
+        case 'GET /lol-champ-select/v1/skin-carousel-skins': {
+          const me = this.me();
+          if (!me?.championId) return send(200, []);
+          const id = me.championId;
+          const path = (n: number) => `/lol-game-data/assets/ASSETS/Characters/X/Skins/Skin${n}/Images/x_splash_tile_${n}.jpg`;
+          return send(200, [
+            { id: id * 1000, name: 'default', unlocked: true, disabled: false, tilePath: path(0), splashPath: path(0) },
+            { id: id * 1000 + 5, name: 'Officer Skin', unlocked: true, disabled: false, tilePath: path(5), splashPath: path(5) },
+            { id: id * 1000 + 9, name: 'Not Owned Skin', unlocked: false, disabled: false, tilePath: path(9) },
+          ]);
+        }
+        case 'POST /lol-champ-select/v1/session/my-selection/reroll': {
+          const s = this.session;
+          const me = this.me();
+          if (!s || !me || !s.allowRerolling || !s.rerollsRemaining) return send(400, { message: 'no rerolls' });
+          s.rerollsRemaining -= 1;
+          s.benchChampions = [...(s.benchChampions ?? []), { championId: me.championId }];
+          me.championId = 121;
+          me.selectedSkinId = 121000;
+          return send(204);
+        }
         case 'PATCH /lol-champ-select/v1/session/my-selection': {
           // Like the real client: answers 204 but ignores a selection it doesn't allow.
           const me = this.session?.myTeam.find((p) => p.cellId === this.session!.localPlayerCellId);
+          if (me && body.selectedSkinId !== undefined) {
+            me.selectedSkinId = body.selectedSkinId;
+            return send(204);
+          }
           const smite = [11, 711];
           const allowed =
             !this.ignoreSpellChanges &&
@@ -242,6 +301,25 @@ export class FakeLcu {
         case 'PUT /lol-perks/v1/currentpage':
           for (const p of this.pages) p.current = p.id === body;
           return send(204);
+      }
+
+      const swap = path.match(/^\/lol-champ-select\/v1\/session\/bench\/swap\/(\d+)$/);
+      if (method === 'POST' && swap && this.session) {
+        const s = this.session;
+        const me = this.me();
+        const want = Number(swap[1]);
+        if (!me || !s.benchChampions?.some((b) => b.championId === want)) return send(400, { message: 'not on bench' });
+        s.benchChampions = s.benchChampions.map((b) => (b.championId === want ? { championId: me.championId } : b));
+        me.championId = want;
+        me.selectedSkinId = want * 1000;
+        return send(204);
+      }
+      const trade = path.match(/^\/lol-champ-select\/v1\/session\/trades\/(\d+)\/(request|accept|decline|cancel)$/);
+      if (method === 'POST' && trade && this.session) {
+        const t = this.session.trades?.find((x) => x.id === Number(trade[1]));
+        if (!t) return notFound();
+        t.state = { request: 'SENT', accept: 'ACCEPTED', decline: 'DECLINED', cancel: 'AVAILABLE' }[trade[2]]!;
+        return send(204);
       }
 
       const m = path.match(/^\/lol-champ-select\/v1\/session\/actions\/(\d+)$/);

@@ -3,7 +3,7 @@
 // Everything sent to the relay goes through these functions.
 
 import type { GameData } from './gamedata.ts';
-import { findMyAction, type ChampSelectSession } from './champselect.ts';
+import { benchIds, findMyAction, type ChampSelectSession } from './champselect.ts';
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -59,11 +59,18 @@ export interface ChampSelectView {
   timer: { phase: string; secondsLeft: number } | null;
   myTeam: {
     cellId: number; position: string; championId: number; champion: string; hoverId: number; name: string;
-    spell1Id: number; spell2Id: number;
+    spell1Id: number; spell2Id: number; skinId: number;
   }[];
   theirTeam: { cellId: number; position: string; championId: number; champion: string }[];
   bans: { mine: string[]; theirs: string[] };
+  /** Random modes (ARAM, ARAM: Mayhem): the shared bench and rerolls; null in draft modes. */
+  aram: { bench: { id: number; name: string }[]; rerolls: number; canReroll: boolean } | null;
+  /** Trades with teammates that can be offered or answered (state: available, sent, received). */
+  trades: { cellId: number; state: 'available' | 'sent' | 'received' }[];
+  canChooseSkin: boolean;
 }
+
+const TRADE_STATES: Record<string, 'available' | 'sent' | 'received'> = { AVAILABLE: 'available', SENT: 'sent', RECEIVED: 'received' };
 
 export async function champSelectView(raw: unknown, data: GameData): Promise<ChampSelectView | null> {
   if (!isObj(raw) || !Array.isArray(raw.actions)) return null;
@@ -86,6 +93,7 @@ export async function champSelectView(raw: unknown, data: GameData): Promise<Cha
         name: p.gameName ?? '',
         spell1Id: p.spell1Id ?? 0,
         spell2Id: p.spell2Id ?? 0,
+        skinId: p.selectedSkinId ?? 0,
       })),
     ),
     theirTeam: await Promise.all(
@@ -100,5 +108,16 @@ export async function champSelectView(raw: unknown, data: GameData): Promise<Cha
       mine: await Promise.all((s.bans?.myTeamBans ?? []).filter((id) => id > 0).map(name)),
       theirs: await Promise.all((s.bans?.theirTeamBans ?? []).filter((id) => id > 0).map(name)),
     },
+    aram: s.benchEnabled
+      ? {
+          bench: await Promise.all(benchIds(s).map(async (id) => ({ id, name: await name(id) }))),
+          rerolls: Math.max(0, Number(s.rerollsRemaining) || 0),
+          canReroll: Boolean(s.allowRerolling) && Number(s.rerollsRemaining) > 0,
+        }
+      : null,
+    trades: (Array.isArray(s.trades) ? s.trades : [])
+      .filter((t) => t && Number.isInteger(t.cellId) && TRADE_STATES[String(t.state).toUpperCase()])
+      .map((t) => ({ cellId: t.cellId, state: TRADE_STATES[String(t.state).toUpperCase()] })),
+    canChooseSkin: s.allowSkinSelection !== false,
   };
 }

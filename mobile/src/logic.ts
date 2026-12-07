@@ -10,7 +10,7 @@ export interface SearchView { state: string | null; timeInQueue: number | null; 
 export interface ReadyCheckView { state: string | null; myResponse: string | null; timer: number | null }
 export interface TeamMember {
   cellId: number; position: string; championId: number; champion: string; hoverId?: number; name?: string;
-  spell1Id?: number; spell2Id?: number;
+  spell1Id?: number; spell2Id?: number; skinId?: number;
 }
 export interface ChampSelectView {
   myCellId: number;
@@ -19,6 +19,10 @@ export interface ChampSelectView {
   myTeam: TeamMember[];
   theirTeam: TeamMember[];
   bans: { mine: string[]; theirs: string[] };
+  /** Random modes (ARAM, ARAM: Mayhem): shared bench and rerolls; null or missing in draft. */
+  aram?: { bench: { id: number; name: string }[]; rerolls: number; canReroll: boolean } | null;
+  trades?: { cellId: number; state: 'available' | 'sent' | 'received' }[];
+  canChooseSkin?: boolean;
 }
 
 export type ConnStatus = 'unpaired' | 'connecting' | 'online' | 'offline';
@@ -226,6 +230,11 @@ export function runeStyleIcon(styleId: number | null | undefined): string | null
 export const RUNE_STYLE_COLOR: Record<number, string> = {
   8000: '#C8AA6E', 8100: '#D44242', 8200: '#9FAAFC', 8300: '#49AAB9', 8400: '#A1D586',
 };
+
+/** A client asset path as sent by the PC ("assets/characters/...") on CommunityDragon. */
+export function assetUrl(path: string | null | undefined): string | null {
+  return path ? `${CDRAGON}/${path.replace(/^\/+/, '').toLowerCase()}` : null;
+}
 
 export function spellIcon(path: string | null | undefined): string | null {
   return path ? `${CDRAGON}/${path.replace(/^\/+/, '')}` : null;

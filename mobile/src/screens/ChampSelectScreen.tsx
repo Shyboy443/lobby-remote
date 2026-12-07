@@ -2,23 +2,25 @@
 // Fills the screen: the teams and grid scroll, the action bar stays at the bottom.
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Animated, Image, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { Animated, Image, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import {
   Button, C, CLASS_ICON, ErrorText, FadeIn, Icon, Pressy, ROLE_ICON, Shade, Thumb, glow, s, useAction, useEnter, useLoop, useNow,
 } from '../ui.tsx';
 import {
-  ROLES, assetUrl, championIcon, championSplash, roleLabel, runeStyleIcon, RUNE_STYLE_COLOR, secondsLeft, spellIcon,
+  ROLES, assetUrl, championIcon, championSplash, roleLabel, secondsLeft, spellIcon,
   type AppState, type TeamMember,
 } from '../logic.ts';
 import { useChampInfo, type ChampInfo } from '../champData.ts';
 import { play } from '../sound.ts';
 import type { Remote } from '../useRemote.ts';
+import { Sheet } from './Sheet.tsx';
+import { RuneSheet } from './RuneSheet.tsx';
 
 interface Champ { id: number; name: string; pickable: boolean; bannable: boolean }
 interface Spell { id: number; name: string; icon: string | null }
-interface Skin { id: number; name: string; tile: string | null; splash: string | null }
+interface Chroma { id: number; name: string; color: string | null; splash: string | null }
+interface Skin { id: number; name: string; tile: string | null; splash: string | null; chromas?: Chroma[] }
 type TradeState = 'available' | 'sent' | 'received';
-interface RunePage { id: number; name: string; active: boolean; primaryStyleId?: number; subStyleId?: number }
 
 const roleKeyOf = (position: string | null | undefined) => ROLES.find((r) => r.api === position?.toUpperCase())?.key;
 
@@ -200,7 +202,7 @@ function SkinCarousel({ skins, selected, onPick }: { skins: Skin[]; selected: nu
   return (
     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10, paddingRight: 8 }}>
       {skins.map((k, i) => {
-        const on = k.id === selected || (!selected && i === 0);
+        const on = k.id === selected || !!k.chromas?.some((ch) => ch.id === selected) || (!selected && i === 0);
         return (
           <FadeIn key={k.id} delay={i * 40} y={0} scale={0.85}>
             <Pressy onPress={() => onPick(k)} sound="hover" scaleTo={0.93} accessibilityLabel={k.name} accessibilityState={{ selected: on }} style={{ width: 92, gap: 4 }}>
@@ -210,11 +212,51 @@ function SkinCarousel({ skins, selected, onPick }: { skins: Skin[]; selected: nu
               <Text style={[s.muted, { fontSize: 10, color: on ? C.gold : C.muted, fontWeight: on ? '800' : '500' }]} numberOfLines={1}>
                 {k.name === 'default' ? 'Default' : k.name}
               </Text>
+              {k.chromas?.length ? (
+                <View style={[s.row, { gap: 3 }]}>
+                  {k.chromas.slice(0, 6).map((ch) => (
+                    <View key={ch.id} style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: ch.color ?? C.muted }} />
+                  ))}
+                </View>
+              ) : null}
             </Pressy>
           </FadeIn>
         );
       })}
     </ScrollView>
+  );
+}
+
+/** Chromas of the chosen skin: the skin itself plus one colour dot per owned chroma. */
+function ChromaPicker({ skin, selected, onPick }: { skin: Skin; selected: number; onPick: (id: number) => void }) {
+  const opts = [{ id: skin.id, name: 'Base', color: null as string | null }, ...(skin.chromas ?? [])];
+  return (
+    <View style={{ gap: 8 }}>
+      <Text style={[s.label, { fontSize: 10 }]}>Chromas · {opts.find((o) => o.id === selected)?.name.replace(/^.*\((.*)\)$/, '$1') ?? 'Base'}</Text>
+      <View style={[s.row, { gap: 10, flexWrap: 'wrap' }]}>
+        {opts.map((o, i) => {
+          const on = o.id === selected || (i === 0 && !opts.some((x) => x.id === selected));
+          return (
+            <FadeIn key={o.id} delay={i * 30} y={0} scale={0.6}>
+              <Pressy
+                onPress={() => onPick(o.id)}
+                sound="hover"
+                accessibilityLabel={o.name}
+                accessibilityState={{ selected: on }}
+                style={[
+                  { width: 34, height: 34, borderRadius: 17, borderWidth: 2, borderColor: on ? C.gold : C.border, padding: 3 },
+                  on ? glow(C.gold, 10, '99') : null,
+                ]}
+              >
+                <View style={{ flex: 1, borderRadius: 14, backgroundColor: o.color ?? C.cardHi, alignItems: 'center', justifyContent: 'center' }}>
+                  {o.color ? null : <Text style={{ color: C.muted, fontSize: 10, fontWeight: '900' }}>✕</Text>}
+                </View>
+              </Pressy>
+            </FadeIn>
+          );
+        })}
+      </View>
+    </View>
   );
 }
 
@@ -241,34 +283,6 @@ function BanRow({ names, byName, color }: { names: string[]; byName: Map<string,
 
 // ---- sheets ------------------------------------------------------------------------------------
 
-export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
-  const v = useEnter(0);
-  const { height } = useWindowDimensions();
-  return (
-    <Modal visible transparent animationType="none" onRequestClose={onClose}>
-      <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.65)', opacity: v.interpolate({ inputRange: [0, 1], outputRange: [0, 1], extrapolate: 'clamp' }) }]}>
-        <Pressable style={{ flex: 1 }} onPress={onClose} accessibilityLabel="Close" />
-      </Animated.View>
-      <Animated.View
-        style={{
-          position: 'absolute', left: 0, right: 0, bottom: 0, maxHeight: height * 0.8,
-          backgroundColor: C.card, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 18, paddingBottom: 28, gap: 12,
-          borderColor: C.borderHi, borderWidth: 1,
-          transform: [{ translateY: v.interpolate({ inputRange: [0, 1], outputRange: [height * 0.6, 0] }) }],
-        }}
-      >
-        <View style={{ alignSelf: 'center', width: 40, height: 4, borderRadius: 2, backgroundColor: C.borderHi }} />
-        <View style={[s.row, { justifyContent: 'space-between' }]}>
-          <Text style={[s.display, { fontSize: 18 }]}>{title}</Text>
-          <Pressy onPress={onClose} style={{ paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999, backgroundColor: C.cardHi }}>
-            <Text style={{ color: C.text, fontWeight: '800' }}>Close</Text>
-          </Pressy>
-        </View>
-        {children}
-      </Animated.View>
-    </Modal>
-  );
-}
 
 function SpellSheet({ onClose, remote, spells, current }: {
   onClose: () => void; remote: Remote; spells: Spell[]; current: [number, number];
@@ -319,57 +333,6 @@ function SpellSheet({ onClose, remote, spells, current }: {
   );
 }
 
-function RuneSheet({ onClose, remote }: { onClose: () => void; remote: Remote }) {
-  const [pages, setPages] = useState<RunePage[] | null>(null);
-  const { busy, error, go } = useAction();
-  useEffect(() => {
-    void go(async () => setPages(await remote.run<RunePage[]>({ type: 'listRunePages' })));
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
-  return (
-    <Sheet title="Rune page" onClose={onClose}>
-      <ErrorText text={error} />
-      {!pages && busy ? <Text style={s.muted}>Loading…</Text> : null}
-      <ScrollView contentContainerStyle={{ gap: 8 }}>
-        {(pages ?? []).map((p, i) => {
-          const color = (p.primaryStyleId && RUNE_STYLE_COLOR[p.primaryStyleId]) || C.mint;
-          return (
-            <FadeIn key={p.id} delay={i * 35} y={10}>
-              <Pressy
-                sound="select"
-                accessibilityLabel={p.name}
-                accessibilityState={{ selected: p.active }}
-                onPress={() =>
-                  go(async () => {
-                    await remote.run({ type: 'setRunePage', page: p.id });
-                    play('accept');
-                    setPages((all) => (all ?? []).map((x) => ({ ...x, active: x.id === p.id })));
-                  })
-                }
-                style={[
-                  s.row,
-                  { padding: 12, borderRadius: 14, borderWidth: 1, borderColor: p.active ? color : C.border, backgroundColor: p.active ? `${color}1f` : C.cardHi },
-                  p.active ? glow(color, 12, '55') : null,
-                ]}
-              >
-                <View style={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 20, backgroundColor: '#0006' }}>
-                  {runeStyleIcon(p.primaryStyleId) ? <Thumb uri={runeStyleIcon(p.primaryStyleId)} size={30} style={{ backgroundColor: 'transparent' }} /> : null}
-                  {runeStyleIcon(p.subStyleId) ? (
-                    <View style={{ position: 'absolute', right: -4, bottom: -4 }}>
-                      <Thumb uri={runeStyleIcon(p.subStyleId)} size={18} style={{ backgroundColor: C.card, borderRadius: 9 }} />
-                    </View>
-                  ) : null}
-                </View>
-                <Text style={[s.h2, { flex: 1, color: p.active ? color : C.text }]} numberOfLines={1}>{p.name}</Text>
-                {p.active ? <Text style={{ color, fontWeight: '900' }}>✓</Text> : null}
-              </Pressy>
-            </FadeIn>
-          );
-        })}
-      </ScrollView>
-    </Sheet>
-  );
-}
 
 // ---- grid ---------------------------------------------------------------------------------------
 
@@ -453,7 +416,9 @@ export function ChampSelectView({ state, remote }: { state: AppState; remote: Re
     };
   }, [myChamp, cs.canChooseSkin]); // eslint-disable-line react-hooks/exhaustive-deps
   const shownSkins = skins.filter((k) => Math.floor(k.id / 1000) === myChamp);
-  const mySkin = shownSkins.find((k) => k.id === me?.skinId);
+  const mySkinBase = shownSkins.find((k) => k.id === me?.skinId || k.chromas?.some((ch) => ch.id === me?.skinId));
+  const myChroma = mySkinBase?.chromas?.find((ch) => ch.id === me?.skinId);
+  const mySkin = mySkinBase ? { ...mySkinBase, splash: myChroma?.splash ?? mySkinBase.splash } : undefined;
   useEffect(() => {
     if (offer) play('turn');
   }, [offer?.cellId]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -654,7 +619,7 @@ export function ChampSelectView({ state, remote }: { state: AppState; remote: Re
           </FadeIn>
         ) : null}
 
-        {locked && cs.canChooseSkin !== false && shownSkins.length > 1 ? (
+        {locked && cs.canChooseSkin !== false && (shownSkins.length > 1 || !!shownSkins[0]?.chromas?.length) ? (
           <FadeIn delay={90} style={{ gap: 10 }}>
             <Text style={[s.label, { color: C.gold }]}>Skins</Text>
             <SkinCarousel
@@ -662,6 +627,14 @@ export function ChampSelectView({ state, remote }: { state: AppState; remote: Re
               selected={me?.skinId ?? 0}
               onPick={(k) => aramAct.go(async () => { await remote.run({ type: 'setSkin', skin: k.id }); play('accept'); })}
             />
+            {mySkinBase?.chromas?.length ? (
+              <ChromaPicker
+                key={mySkinBase.id}
+                skin={mySkinBase}
+                selected={me?.skinId ?? 0}
+                onPick={(id) => aramAct.go(async () => { await remote.run({ type: 'setSkin', skin: id }); play('select'); })}
+              />
+            ) : null}
           </FadeIn>
         ) : null}
 

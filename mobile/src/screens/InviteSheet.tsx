@@ -6,7 +6,7 @@ import { C, ErrorText, FadeIn, Pressy, Thumb, s, useAction } from '../ui.tsx';
 import { profileIcon } from '../logic.ts';
 import { play } from '../sound.ts';
 import type { Remote } from '../useRemote.ts';
-import { Sheet } from './ChampSelectScreen.tsx';
+import { Sheet } from './Sheet.tsx';
 
 type Status = 'online' | 'away' | 'busy' | 'in-queue' | 'champ-select' | 'in-game' | 'mobile' | 'offline';
 interface Friend { key: string; name: string; tag: string; iconId: number; status: Status; canInvite: boolean; invited: boolean }

@@ -152,7 +152,7 @@ test('summoner spells and rune pages', async () => {
   const pages = (await cmds.run({ type: 'listRunePages' })) as { name: string; active: boolean }[];
   assert.equal(pages.length, 3);
   assert.equal(pages.find((p) => p.active)?.name, 'Deathfire Touch');
-  assert.deepEqual(pages[0], { id: 101, name: 'Deathfire Touch', active: true, primaryStyleId: 8200, subStyleId: 8300 });
+  assert.deepEqual(pages[0], { id: 101, name: 'Deathfire Touch', active: true, primaryStyleId: 8200, subStyleId: 8300, perkIds: [], editable: true });
   assert.deepEqual(await cmds.run({ type: 'setRunePage', page: 'conqueror' }), { id: 103, name: 'Blitz: Conqueror' });
   assert.equal(fake.pages.find((p) => p.current)?.id, 103);
   await assert.rejects(cmds.run({ type: 'setRunePage', page: 'blitz' }), /No single rune page/);
@@ -313,6 +313,79 @@ test('friends: list without account ids, invite by key in a lobby', async () => 
   // keys differ between runs, so they can't be used as a stable account id
   const other = new Commands(new LcuClient(fake.creds));
   assert.notEqual(((await other.run({ type: 'listFriends' })) as any[])[0].key, aspent.key);
+});
+
+test('runes: trees for the editor, Riot recommendations, saving a custom page', async () => {
+  const data = (await cmds.run({ type: 'runeData' })) as any;
+  assert.deepEqual(data.styles.map((s: any) => s.name), ['Precision', 'Domination', 'Sorcery']);
+  assert.equal(data.styles[0].icon, 'v1/perk-images/styles/7201_precision.png', 'client paths become lowercase CDragon paths');
+  assert.deepEqual(data.styles[1].slots.map((s: any) => s.kind), ['keystone', 'rune', 'rune', 'rune', 'shard', 'shard', 'shard']);
+  assert.equal(data.perks['8112'].name, 'Electrocute');
+  assert.equal(data.perks['8112'].desc, 'Electrocute does things. Really.', 'markup and @placeholders@ removed');
+
+  // recommendations need champ select and a champion
+  await assert.rejects(cmds.run({ type: 'recommendedRunes' }), /Not in champ select/);
+  fake.phase = 'ChampSelect';
+  fake.session = champSelectSession();
+  await assert.rejects(cmds.run({ type: 'recommendedRunes' }), /Pick or hover a champion first/);
+  fake.session.myTeam[0].championPickIntent = 64;
+  const rec = (await cmds.run({ type: 'recommendedRunes' })) as any;
+  assert.equal(rec.champion, 'Lee Sin');
+  assert.deepEqual(rec.pages[0], {
+    keystone: 'Electrocute', icon: 'v1/perk-images/styles/domination/electrocute/electrocute.png', about: 'Combo Damage', position: 'JUNGLE',
+    primaryStyleId: 8100, subStyleId: 8000, perkIds: [8112, 8143, 8140, 8135, 8299, 8009, 5008, 5008, 5001], spellIds: [4, 14],
+  });
+  assert.ok(!JSON.stringify(rec).includes('SECRET'));
+  assert.match(fake.requests.filter((r) => r.path.includes('recommended')).at(-1)!.path, /champion\/64\/position\/JUNGLE\/map\/11$/);
+
+  // ARAM-like: no position -> NONE, map from the game
+  fake.session.myTeam[0].assignedPosition = '';
+  fake.mapId = 12;
+  await cmds.run({ type: 'recommendedRunes' });
+  assert.match(fake.requests.filter((r) => r.path.includes('recommended')).at(-1)!.path, /position\/NONE\/map\/12$/);
+
+  // saving: pages are full, so the current page is overwritten and stays current
+  const page = rec.pages[0];
+  const saved = (await cmds.run({ type: 'saveRunePage', name: 'Lee Electro', ...page })) as any;
+  assert.deepEqual(saved, { id: 101, name: 'Lee Electro', replaced: 'Deathfire Touch' });
+  const p101 = fake.pages.find((p) => p.id === 101)!;
+  assert.deepEqual(p101.selectedPerkIds, page.perkIds);
+  assert.equal(p101.primaryStyleId, 8100);
+  assert.equal(p101.current, true);
+
+  // room for a new page: a new one is made instead
+  fake.canAddCustomPage = true;
+  fake.pages.forEach((p) => (p.current = false));
+  fake.pages.find((p) => p.id === 102)!.isEditable = false;
+  fake.pages.find((p) => p.id === 103)!.isEditable = false;
+  fake.pages.find((p) => p.id === 101)!.isEditable = false;
+  const made = (await cmds.run({ type: 'saveRunePage', ...rec.pages[1] })) as any;
+  assert.equal(made.name, 'Lobby Remote');
+  assert.equal(made.replaced, null);
+  assert.equal(fake.pages.at(-1)!.current, true);
+
+  // invalid pages never reach the client
+  const before = writes().length;
+  const bad = (perkIds: number[], primaryStyleId = 8100, subStyleId = 8000) => cmds.run({ type: 'saveRunePage', primaryStyleId, subStyleId, perkIds });
+  await assert.rejects(bad(page.perkIds, 8100, 8100), /must differ/);
+  await assert.rejects(bad([8010, ...page.perkIds.slice(1)]), /Domination keystone/);
+  await assert.rejects(bad([8112, 8140, 8140, 8135, 8299, 8009, 5008, 5008, 5001]), /row 1/);
+  await assert.rejects(bad([8112, 8143, 8140, 8135, 8017, 8299, 5008, 5008, 5001]), /different rows/);
+  await assert.rejects(bad([8112, 8143, 8140, 8135, 8010, 8009, 5008, 5008, 5001]), /not the keystone/);
+  await assert.rejects(bad([8112, 8143, 8140, 8135, 8299, 8009, 5001, 5008, 5001]), /shard row 1/);
+  await assert.rejects(cmds.run({ type: 'saveRunePage', primaryStyleId: 8100, subStyleId: 8000, perkIds: [1, 2] }), /9 rune ids/);
+  await assert.rejects(cmds.run({ type: 'saveRunePage', name: '<script>', ...page }), /1-25 characters/);
+  assert.equal(writes().length, before, 'nothing sent for invalid pages');
+});
+
+test('skins: owned chromas can be chosen, unowned ones cannot', async () => {
+  fake.phase = 'ChampSelect';
+  fake.session = aramSession();
+  const skins = (await cmds.run({ type: 'listSkins' })) as any[];
+  assert.deepEqual(skins[1].chromas.map((c: any) => [c.id, c.color]), [[254006, '#D33528']]);
+  await cmds.run({ type: 'setSkin', skin: 254006 });
+  assert.equal(fake.me()?.selectedSkinId, 254006);
+  await assert.rejects(cmds.run({ type: 'setSkin', skin: 254007 }), /don't own/);
 });
 
 test('draft modes have no bench: ARAM commands refuse', async () => {

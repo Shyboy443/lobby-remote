@@ -41,6 +41,38 @@ export const SPELLS = [
   { id: 4294967295, name: 'Primal Smite', gameModes: [] },
 ];
 
+// Rune trees shaped like /lol-perks/v1/styles (ids from the live client, 2026-12-08; trimmed to 3 paths).
+const SHARDS = [
+  { type: 'kStatMod', perks: [5008, 5005, 5007] },
+  { type: 'kStatMod', perks: [5008, 5010, 5001] },
+  { type: 'kStatMod', perks: [5011, 5013, 5001] },
+];
+export const RUNE_STYLES = [
+  { id: 8000, name: 'Precision', iconPath: '/lol-game-data/assets/v1/perk-images/Styles/7201_Precision.png', allowedSubStyles: [8100, 8200],
+    slots: [{ type: 'kKeyStone', perks: [8005, 8008, 8021, 8010] }, { type: 'kMixedRegularSplashable', perks: [9101, 9111, 8009] },
+      { type: 'kMixedRegularSplashable', perks: [9104, 9105, 9103] }, { type: 'kMixedRegularSplashable', perks: [8014, 8017, 8299] }, ...SHARDS] },
+  { id: 8100, name: 'Domination', iconPath: '/lol-game-data/assets/v1/perk-images/Styles/7200_Domination.png', allowedSubStyles: [8000, 8200],
+    slots: [{ type: 'kKeyStone', perks: [8112, 8128, 9923] }, { type: 'kMixedRegularSplashable', perks: [8126, 8139, 8143] },
+      { type: 'kMixedRegularSplashable', perks: [8137, 8140, 8141] }, { type: 'kMixedRegularSplashable', perks: [8135, 8105, 8106] }, ...SHARDS] },
+  { id: 8200, name: 'Sorcery', iconPath: '/lol-game-data/assets/v1/perk-images/Styles/7202_Sorcery.png', allowedSubStyles: [8000, 8100],
+    slots: [{ type: 'kKeyStone', perks: [8214, 8229, 8230] }, { type: 'kMixedRegularSplashable', perks: [8224, 8226, 8275] },
+      { type: 'kMixedRegularSplashable', perks: [8210, 8234, 8233] }, { type: 'kMixedRegularSplashable', perks: [8237, 8232, 8236] }, ...SHARDS] },
+];
+const PERK_NAMES: Record<number, string> = {
+  8005: 'Press the Attack', 8008: 'Lethal Tempo', 8021: 'Fleet Footwork', 8010: 'Conqueror', 9101: 'Absorb Life', 9111: 'Triumph', 8009: 'Presence of Mind',
+  9104: 'Legend: Alacrity', 9105: 'Legend: Haste', 9103: 'Legend: Bloodline', 8014: 'Coup de Grace', 8017: 'Cut Down', 8299: 'Last Stand',
+  8112: 'Electrocute', 8128: 'Dark Harvest', 9923: 'Hail of Blades', 8126: 'Cheap Shot', 8139: 'Taste of Blood', 8143: 'Sudden Impact',
+  8137: 'Sixth Sense', 8140: 'Grisly Mementos', 8141: 'Deep Ward', 8135: 'Treasure Hunter', 8105: 'Relentless Hunter', 8106: 'Ultimate Hunter',
+  8214: 'Summon Aery', 8229: 'Arcane Comet', 8230: 'Phase Rush', 8224: 'Axiom Arcanist', 8226: 'Manaflow Band', 8275: 'Nimbus Cloak',
+  8210: 'Transcendence', 8234: 'Celerity', 8233: 'Absolute Focus', 8237: 'Scorch', 8232: 'Waterwalking', 8236: 'Gathering Storm',
+  5008: 'Adaptive Force', 5005: 'Attack Speed', 5007: 'Ability Haste', 5010: 'Move Speed', 5001: 'Health Scaling', 5011: 'Health', 5013: 'Tenacity',
+};
+const PERK_ICONS: Record<number, string> = {'8005': '/lol-game-data/assets/v1/perk-images/Styles/Precision/PressTheAttack/PressTheAttack.png','8008': '/lol-game-data/assets/v1/perk-images/Styles/Precision/LethalTempo/LethalTempoTemp.png','8021': '/lol-game-data/assets/v1/perk-images/Styles/Precision/FleetFootwork/FleetFootwork.png','8010': '/lol-game-data/assets/v1/perk-images/Styles/Precision/Conqueror/Conqueror.png','9101': '/lol-game-data/assets/v1/perk-images/Styles/Precision/AbsorbLife/AbsorbLife.png','9111': '/lol-game-data/assets/v1/perk-images/Styles/Precision/Triumph.png','8009': '/lol-game-data/assets/v1/perk-images/Styles/Precision/PresenceOfMind/PresenceOfMind.png','9104': '/lol-game-data/assets/v1/perk-images/Styles/Precision/LegendAlacrity/LegendAlacrity.png','9105': '/lol-game-data/assets/v1/perk-images/Styles/Precision/LegendHaste/LegendHaste.png','9103': '/lol-game-data/assets/v1/perk-images/Styles/Precision/LegendBloodline/LegendBloodline.png','8014': '/lol-game-data/assets/v1/perk-images/Styles/Precision/CoupDeGrace/CoupDeGrace.png','8017': '/lol-game-data/assets/v1/perk-images/Styles/Precision/CutDown/CutDown.png','8299': '/lol-game-data/assets/v1/perk-images/Styles/Sorcery/LastStand/LastStand.png','8112': '/lol-game-data/assets/v1/perk-images/Styles/Domination/Electrocute/Electrocute.png','8128': '/lol-game-data/assets/v1/perk-images/Styles/Domination/DarkHarvest/DarkHarvest.png','9923': '/lol-game-data/assets/v1/perk-images/Styles/Domination/HailOfBlades/HailOfBlades.png','8126': '/lol-game-data/assets/v1/perk-images/Styles/Domination/CheapShot/CheapShot.png','8139': '/lol-game-data/assets/v1/perk-images/Styles/Domination/TasteOfBlood/GreenTerror_TasteOfBlood.png','8143': '/lol-game-data/assets/v1/perk-images/Styles/Domination/SuddenImpact/SuddenImpact.png','8137': '/lol-game-data/assets/v1/perk-images/Styles/Domination/SixthSense/SixthSense.png','8140': '/lol-game-data/assets/v1/perk-images/Styles/Domination/GrislyMementos/GrislyMementos.png','8141': '/lol-game-data/assets/v1/perk-images/Styles/Domination/DeepWard/DeepWard.png','8135': '/lol-game-data/assets/v1/perk-images/Styles/Domination/TreasureHunter/TreasureHunter.png','8105': '/lol-game-data/assets/v1/perk-images/Styles/Domination/RelentlessHunter/RelentlessHunter.png','8106': '/lol-game-data/assets/v1/perk-images/Styles/Domination/UltimateHunter/UltimateHunter.png','8214': '/lol-game-data/assets/v1/perk-images/Styles/Sorcery/SummonAery/SummonAery.png','8229': '/lol-game-data/assets/v1/perk-images/Styles/Sorcery/ArcaneComet/ArcaneComet.png','8230': '/lol-game-data/assets/v1/perk-images/Styles/Sorcery/PhaseRush/StormraidersSurgeRuneIcon2.png','8224': '/lol-game-data/assets/v1/perk-images/Styles/Sorcery/NullifyingOrb/Axiom_Arcanist.png','8226': '/lol-game-data/assets/v1/perk-images/Styles/Sorcery/ManaflowBand/ManaflowBand.png','8275': '/lol-game-data/assets/v1/perk-images/Styles/Sorcery/NimbusCloak/6361.png','8210': '/lol-game-data/assets/v1/perk-images/Styles/Sorcery/Transcendence/Transcendence.png','8234': '/lol-game-data/assets/v1/perk-images/Styles/Sorcery/Celerity/CelerityTemp.png','8233': '/lol-game-data/assets/v1/perk-images/Styles/Sorcery/AbsoluteFocus/AbsoluteFocus.png','8237': '/lol-game-data/assets/v1/perk-images/Styles/Sorcery/Scorch/Scorch.png','8232': '/lol-game-data/assets/v1/perk-images/Styles/Sorcery/Waterwalking/Waterwalking.png','8236': '/lol-game-data/assets/v1/perk-images/Styles/Sorcery/GatheringStorm/GatheringStorm.png','5008': '/lol-game-data/assets/v1/perk-images/StatMods/StatModsAdaptiveForceIcon.png','5005': '/lol-game-data/assets/v1/perk-images/StatMods/StatModsAttackSpeedIcon.png','5007': '/lol-game-data/assets/v1/perk-images/StatMods/StatModsCDRScalingIcon.png','5010': '/lol-game-data/assets/v1/perk-images/StatMods/StatModsMovementSpeedIcon.png','5001': '/lol-game-data/assets/v1/perk-images/StatMods/StatModsHealthPlusIcon.png','5011': '/lol-game-data/assets/v1/perk-images/StatMods/StatModsHealthScalingIcon.png','5013': '/lol-game-data/assets/v1/perk-images/StatMods/StatModsTenacityIcon.png'};
+export const RUNE_PERKS = Object.entries(PERK_NAMES).map(([id, name]) => ({
+  id: Number(id), name, iconPath: PERK_ICONS[Number(id)] ?? `/lol-game-data/assets/v1/perk-images/Styles/X/${name.replace(/\W/g, '')}.png`,
+  shortDesc: `<b>${name}</b> does @f1@ things.<br>Really.`,
+}));
+
 export function champSelectSession(): ChampSelectSession {
   return {
     localPlayerCellId: 2,
@@ -152,12 +184,14 @@ export class FakeLcu {
   invitations: { toSummonerId: number; state: string }[] = [];
   pickable = [62, 64, 157, 412, 121];
   bannable = [62, 64, 157, 777, 412, 121];
-  pages = [
+  pages: Record<string, any>[] = [
     { id: 101, name: 'Deathfire Touch', isEditable: true, current: true, primaryStyleId: 8200, subStyleId: 8300 },
     { id: 102, name: 'Blitz: Hextech Opener', isEditable: true, current: false, primaryStyleId: 8300, subStyleId: 8000 },
     { id: 103, name: 'Blitz: Conqueror', isEditable: true, current: false, primaryStyleId: 8000, subStyleId: 8400 },
   ];
   selection: { spell1Id: number; spell2Id: number } | null = null;
+  canAddCustomPage = false;
+  mapId = 11;
   /** Make the fake ignore spell changes (accept the request, change nothing). */
   ignoreSpellChanges = false;
   /** Like the real client just after a lobby opens: the next role change is overwritten by saved roles. */
@@ -256,7 +290,20 @@ export class FakeLcu {
         case 'GET /lol-gameflow/v1/gameflow-phase':
           return send(200, this.phase);
         case 'GET /lol-gameflow/v1/session':
-          return send(200, { phase: this.phase, gameData: { queue: { gameMode: this.gameMode } } });
+          return send(200, { phase: this.phase, gameData: { queue: { gameMode: this.gameMode, mapId: this.mapId } } });
+        case 'GET /lol-perks/v1/styles':
+          return send(200, RUNE_STYLES);
+        case 'GET /lol-perks/v1/perks':
+          return send(200, RUNE_PERKS);
+        case 'GET /lol-perks/v1/inventory':
+          return send(200, { canAddCustomPage: this.canAddCustomPage, customPageCount: this.pages.length, ownedPageCount: this.pages.length });
+        case 'POST /lol-perks/v1/pages': {
+          if (!this.canAddCustomPage) return send(400, { message: 'max pages reached' });
+          const page = { id: 200 + this.pages.length, isEditable: true, ...body };
+          for (const p of this.pages) p.current = false;
+          this.pages.push(page);
+          return send(200, page);
+        }
         case 'GET /lol-summoner/v1/current-summoner':
           return send(200, { gameName: 'Tester', tagLine: 'EUW', summonerLevel: 200, profileIconId: 1 });
         case 'GET /lol-lobby/v2/lobby':
@@ -331,7 +378,13 @@ export class FakeLcu {
           const path = (n: number) => `/lol-game-data/assets/ASSETS/Characters/X/Skins/Skin${n}/Images/x_splash_tile_${n}.jpg`;
           return send(200, [
             { id: id * 1000, name: 'default', unlocked: true, disabled: false, tilePath: path(0), splashPath: path(0) },
-            { id: id * 1000 + 5, name: 'Officer Skin', unlocked: true, disabled: false, tilePath: path(5), splashPath: path(5) },
+            {
+              id: id * 1000 + 5, name: 'Officer Skin', unlocked: true, disabled: false, tilePath: path(5), splashPath: path(5),
+              childSkins: [
+                { id: id * 1000 + 6, name: 'Officer Skin (Ruby)', unlocked: true, disabled: false, colors: ['#D33528', '#D33528'], splashPath: path(5) },
+                { id: id * 1000 + 7, name: 'Officer Skin (Pearl)', unlocked: false, disabled: false, colors: ['#ECF9F8'] },
+              ],
+            },
             { id: id * 1000 + 9, name: 'Not Owned Skin', unlocked: false, disabled: false, tilePath: path(9) },
           ]);
         }
@@ -401,6 +454,30 @@ export class FakeLcu {
         if (!t) return notFound();
         t.state = { request: 'SENT', accept: 'ACCEPTED', decline: 'DECLINED', cancel: 'AVAILABLE' }[trade[2]]!;
         return send(204);
+      }
+
+      const rec = path.match(/^\/lol-perks\/v1\/recommended-pages\/champion\/(\d+)\/position\/(\w+)\/map\/(\d+)$/);
+      if (method === 'GET' && rec) {
+        const champ = Number(rec[1]);
+        if (rec[2] !== 'NONE' && rec[2] !== 'JUNGLE' && rec[2] !== 'MIDDLE') return send(200, []);
+        const page = (keystone: number, name: string, about: string, primary: number, sub: number, perks: number[]) => ({
+          keystone: { id: keystone, name, iconPath: PERK_ICONS[keystone], recommendationDescriptor: about, longDesc: 'SECRET-LONG' },
+          perks: perks.map((id) => ({ id, name: PERK_NAMES[id] })), position: rec[2], primaryPerkStyleId: primary, secondaryPerkStyleId: sub,
+          summonerSpellIds: [4, 14], recommendationChampionId: champ, recommendationId: 'x', isDefaultPosition: false,
+        });
+        return send(200, [
+          page(8112, 'Electrocute', 'Combo Damage', 8100, 8000, [8112, 8143, 8140, 8135, 8299, 8009, 5008, 5008, 5001]),
+          page(8010, 'Conqueror', 'Sustained Damage', 8000, 8100, [8010, 9111, 9105, 8299, 8143, 8135, 5005, 5008, 5011]),
+        ]);
+      }
+      const pg = path.match(/^\/lol-perks\/v1\/pages\/(\d+)$/);
+      if (method === 'PUT' && pg) {
+        const i = this.pages.findIndex((p) => p.id === Number(pg[1]));
+        if (i < 0) return notFound();
+        if (!this.pages[i].isEditable) return send(400, { message: 'not editable' });
+        if (body.current) for (const p of this.pages) p.current = false;
+        this.pages[i] = { ...this.pages[i], ...body, id: this.pages[i].id };
+        return send(200, this.pages[i]);
       }
 
       const m = path.match(/^\/lol-champ-select\/v1\/session\/actions\/(\d+)$/);

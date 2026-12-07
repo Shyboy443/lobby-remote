@@ -5,6 +5,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { LcuError, type LcuClient } from './lcu.ts';
 import { GameData } from './gamedata.ts';
+import { assetPath, pageProblem, runeData, type RuneData } from './runes.ts';
 import { benchIds, findMyAction, findMyPendingPick, type ChampSelectSession } from './champselect.ts';
 import {
   champSelectView, endOfGameView, lobbyView, readyCheckView, searchView,
@@ -76,7 +77,10 @@ export type Command =
   | { type: 'reconnect' }
   | { type: 'pickChoices' }
   | { type: 'listFriends' }
-  | { type: 'invite'; friend: string };
+  | { type: 'invite'; friend: string }
+  | { type: 'runeData' }
+  | { type: 'recommendedRunes' }
+  | { type: 'saveRunePage'; name: string; primaryStyleId: number; subStyleId: number; perkIds: number[] };
 
 export type TradeAction = 'request' | 'accept' | 'decline' | 'cancel';
 const TRADE_ACTIONS: TradeAction[] = ['request', 'accept', 'decline', 'cancel'];
@@ -85,7 +89,7 @@ export const COMMAND_TYPES = [
   'state', 'createLobby', 'leaveLobby', 'setRoles', 'startSearch', 'cancelSearch', 'accept', 'decline',
   'pick', 'lockIn', 'ban', 'setSpells', 'listRunePages', 'setRunePage', 'listChampions', 'listSpells',
   'benchSwap', 'reroll', 'trade', 'listSkins', 'setSkin', 'endOfGame', 'playAgain', 'goHome', 'reconnect',
-  'pickChoices', 'listFriends', 'invite',
+  'pickChoices', 'listFriends', 'invite', 'runeData', 'recommendedRunes', 'saveRunePage',
 ] as const;
 
 // ---- input checks ---------------------------------------------------------
@@ -146,7 +150,25 @@ export function parseCommand(input: unknown): Command {
     case 'reconnect':
     case 'pickChoices':
     case 'listFriends':
+    case 'runeData':
+    case 'recommendedRunes':
       return { type: o.type };
+    case 'saveRunePage': {
+      const id = (v: unknown, f: string) => {
+        if (!Number.isInteger(v) || (v as number) <= 0) throw new CommandError(`"${f}" must be a rune id`);
+        return v as number;
+      };
+      if (!Array.isArray(o.perkIds) || o.perkIds.length !== 9) throw new CommandError('"perkIds" must be the 9 rune ids of the page');
+      const name = o.name === undefined ? 'Lobby Remote' : o.name;
+      if (typeof name !== 'string' || !/^[^\u0000-\u001f<>]{1,25}$/.test(name.trim())) {
+        throw new CommandError('"name" must be 1-25 characters');
+      }
+      return {
+        type: 'saveRunePage', name: name.trim(),
+        primaryStyleId: id(o.primaryStyleId, 'primaryStyleId'), subStyleId: id(o.subStyleId, 'subStyleId'),
+        perkIds: o.perkIds.map((x, i) => id(x, `perkIds[${i}]`)),
+      };
+    }
     case 'invite':
       if (typeof o.friend !== 'string' || !/^[0-9a-f]{16}$/.test(o.friend)) throw new CommandError('"friend" must be a key from listFriends');
       return { type: 'invite', friend: o.friend };
@@ -223,6 +245,24 @@ interface SkinItem {
   disabled?: boolean;
   tilePath?: string;
   splashPath?: string;
+  childSkins?: (SkinItem & { colors?: string[] })[];
+}
+
+export interface SkinView {
+  id: number;
+  name: string;
+  tile: string | null;
+  splash: string | null;
+  chromas: { id: number; name: string; color: string | null; splash: string | null }[];
+}
+
+interface RecommendedPage {
+  keystone?: { name?: string; iconPath?: string; recommendationDescriptor?: string };
+  perks?: { id: number }[];
+  position?: string;
+  primaryPerkStyleId?: number;
+  secondaryPerkStyleId?: number;
+  summonerSpellIds?: number[];
 }
 
 interface Friend {
@@ -254,6 +294,9 @@ const SUBSET_PATH = '/lol-lobby-team-builder/champ-select/v1/subset-champion-lis
 interface RunePage {
   id: number;
   name: string;
+  selectedPerkIds?: number[];
+  isTemporary?: boolean;
+  isDeletable?: boolean;
   isActive?: boolean;
   isEditable?: boolean;
   current?: boolean;
@@ -266,6 +309,7 @@ export class Commands {
   readonly data: GameData;
   /** Salt for friend keys: new every run, so keys can't be matched to accounts elsewhere. */
   private readonly friendSalt = randomBytes(16);
+  private runeCache: RuneData | null = null;
 
   constructor(client: LcuClient, data?: GameData) {
     this.client = client;
@@ -446,7 +490,7 @@ export class Commands {
       case 'setSkin': {
         const s = await session(c);
         if (s.allowSkinSelection === false) throw new CommandError("Skins can't be chosen right now");
-        const skin = (await this.skins()).find((x) => x.id === cmd.skin);
+        const skin = (await this.skins()).flatMap((x) => [x, ...x.chromas]).find((x) => x.id === cmd.skin);
         if (!skin) throw new CommandError("You don't own that skin for this champion");
         await c.patch('/lol-champ-select/v1/session/my-selection', { selectedSkinId: skin.id });
         return { skin: skin.name };
@@ -454,6 +498,42 @@ export class Commands {
 
       case 'listRunePages':
         return this.runePages();
+
+      case 'runeData':
+        return this.runes();
+
+      case 'recommendedRunes': {
+        // Riot's suggested pages for your champion, position and map (like the client's "recommended")
+        const s = await session(c);
+        const me = s.myTeam?.find((p) => p.cellId === s.localPlayerCellId);
+        const champ = me?.championId || me?.championPickIntent || 0;
+        if (!champ) throw new CommandError('Pick or hover a champion first');
+        const flow = await getOrNull<{ gameData?: { queue?: { mapId?: number } } }>(c, '/lol-gameflow/v1/session');
+        const mapId = Number(flow?.gameData?.queue?.mapId) || 11;
+        const pos = (me?.assignedPosition || '').toUpperCase() || 'NONE';
+        const get = (p: string) =>
+          getOrNull<RecommendedPage[]>(c, `/lol-perks/v1/recommended-pages/champion/${champ}/position/${p}/map/${mapId}`);
+        let recs = (await get(pos)) ?? [];
+        if (!recs.length && pos !== 'NONE') recs = (await get('NONE')) ?? [];
+        return {
+          champion: await this.data.championName(champ),
+          pages: recs
+            .filter((r) => Array.isArray(r.perks) && r.perks.length === 9)
+            .map((r) => ({
+              keystone: String(r.keystone?.name ?? ''),
+              icon: assetPath(r.keystone?.iconPath),
+              about: String(r.keystone?.recommendationDescriptor ?? ''),
+              position: String(r.position ?? ''),
+              primaryStyleId: Number(r.primaryPerkStyleId),
+              subStyleId: Number(r.secondaryPerkStyleId),
+              perkIds: r.perks!.map((p) => Number(p?.id)),
+              spellIds: Array.isArray(r.summonerSpellIds) ? r.summonerSpellIds.filter((x) => Number.isInteger(x)) : [],
+            })),
+        };
+      }
+
+      case 'saveRunePage':
+        return this.savePage(cmd.name, cmd.primaryStyleId, cmd.subStyleId, cmd.perkIds);
 
       case 'listChampions': {
         // champions with what you may do with each right now (owned, not taken, not banned)
@@ -522,14 +602,64 @@ export class Commands {
     }
   }
 
-  /** Owned skins of your current champion (the client's skin carousel), with art paths for the phone. */
-  private async skins(): Promise<{ id: number; name: string; tile: string | null; splash: string | null }[]> {
+  /** Owned skins of your current champion (the client's skin carousel), with owned chromas and art paths for the phone. */
+  private async skins(): Promise<SkinView[]> {
     const raw = await getOrNull<SkinItem[]>(this.client, '/lol-champ-select/v1/skin-carousel-skins');
-    const art = (p: unknown) =>
-      typeof p === 'string' && p ? p.replace(/^\/lol-game-data\/assets\//i, '').toLowerCase() : null;
-    return (raw ?? [])
-      .filter((k) => Number.isInteger(k.id) && k.unlocked && !k.disabled)
-      .map((k) => ({ id: k.id, name: String(k.name ?? ''), tile: art(k.tilePath), splash: art(k.splashPath) }));
+    const owned = (k: SkinItem) => Number.isInteger(k.id) && k.unlocked && !k.disabled;
+    const hex = (v: unknown) => (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v : null);
+    return (raw ?? []).filter(owned).map((k) => ({
+      id: k.id,
+      name: String(k.name ?? ''),
+      tile: assetPath(k.tilePath),
+      splash: assetPath(k.splashPath),
+      chromas: (Array.isArray(k.childSkins) ? k.childSkins : [])
+        .filter(owned)
+        .map((ch) => ({ id: ch.id, name: String(ch.name ?? ''), color: hex(ch.colors?.[0]), splash: assetPath(ch.splashPath) })),
+    }));
+  }
+
+  private async runes(): Promise<RuneData> {
+    if (!this.runeCache) {
+      const [styles, perks] = await Promise.all([this.client.get('/lol-perks/v1/styles'), this.client.get('/lol-perks/v1/perks')]);
+      const data = runeData(styles, perks);
+      if (!data.styles.length) throw new CommandError("The client didn't send its rune trees. Try again in a moment.");
+      this.runeCache = data;
+    }
+    return this.runeCache;
+  }
+
+  /**
+   * Saves a rune page and makes it the one in use. Pages are limited, so like editing in the
+   * client it overwrites your current page (or the first editable one); it only creates a new
+   * page when the client still allows one.
+   */
+  private async savePage(name: string, primaryStyleId: number, subStyleId: number, perkIds: number[]): Promise<unknown> {
+    const c = this.client;
+    const problem = pageProblem((await this.runes()).styles, primaryStyleId, subStyleId, perkIds);
+    if (problem) throw new CommandError(problem);
+    const body = { name, primaryStyleId, subStyleId, selectedPerkIds: perkIds, current: true };
+    const pages = await c.get<RunePage[]>('/lol-perks/v1/pages');
+    const editable = pages.filter((p) => p.isEditable && !p.isTemporary);
+    const inv = await getOrNull<{ canAddCustomPage?: boolean }>(c, '/lol-perks/v1/inventory');
+    const target = editable.find((p) => p.current) ?? (inv?.canAddCustomPage ? null : editable[0]);
+    let id: number;
+    if (target) {
+      await c.put(`/lol-perks/v1/pages/${target.id}`, { ...target, ...body, id: target.id });
+      id = target.id;
+    } else if (inv?.canAddCustomPage) {
+      const made = await c.post<RunePage>('/lol-perks/v1/pages', body);
+      id = made?.id;
+    } else {
+      throw new CommandError('No rune page can be edited. Make one in the client first.');
+    }
+    // the client may refuse quietly: read the page back
+    const all = await c.get<RunePage[]>('/lol-perks/v1/pages');
+    const saved = all.find((p) => p.id === id) ?? all.find((p) => p.name === name);
+    if (!saved || JSON.stringify(saved.selectedPerkIds) !== JSON.stringify(perkIds)) {
+      throw new CommandError("The client didn't save the rune page. Try again.");
+    }
+    if (!saved.current) await c.put('/lol-perks/v1/currentpage', saved.id);
+    return { id: saved.id, name: saved.name, replaced: target ? target.name : null };
   }
 
   private friendKey(f: Friend): string {
@@ -574,7 +704,7 @@ export class Commands {
       .sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status) || a.name.localeCompare(b.name));
   }
 
-  private async runePages(): Promise<{ id: number; name: string; active: boolean; primaryStyleId: number; subStyleId: number }[]> {
+  private async runePages(): Promise<{ id: number; name: string; active: boolean; primaryStyleId: number; subStyleId: number; perkIds: number[]; editable: boolean }[]> {
     const pages = await this.client.get<RunePage[]>('/lol-perks/v1/pages');
     // "current" is the page in use; "isActive" only means the page is valid.
     // The style ids (Precision, Domination, ...) only pick the page's icon on the phone.
@@ -582,6 +712,8 @@ export class Commands {
     return pages.map((p) => ({
       id: p.id, name: p.name, active: Boolean(p.current),
       primaryStyleId: styleId(p.primaryStyleId), subStyleId: styleId(p.subStyleId),
+      perkIds: Array.isArray(p.selectedPerkIds) ? p.selectedPerkIds.filter((x) => Number.isInteger(x)) : [],
+      editable: Boolean(p.isEditable) && !p.isTemporary,
     }));
   }
 

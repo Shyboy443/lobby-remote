@@ -4,7 +4,7 @@
 
 export type SoundName =
   | 'tap' | 'select' | 'queue' | 'cancel' | 'matchFound' | 'accept' | 'decline'
-  | 'turn' | 'hover' | 'lockIn' | 'ban' | 'tick' | 'error' | 'paired';
+  | 'turn' | 'hover' | 'lockIn' | 'ban' | 'tick' | 'error' | 'paired' | 'victory' | 'defeat';
 
 const KEY = 'lr.sound';
 type Ctx = AudioContext;
@@ -171,6 +171,18 @@ const SOUNDS: Record<SoundName, () => void> = {
   error: () => {
     tone(140, 0, 0.12, { type: 'square', gain: 0.08 });
     tone(120, 0.13, 0.18, { type: 'square', gain: 0.08 });
+  },
+  victory: () => {
+    // rising major fanfare with a held chord
+    [0, 4, 7, 12].forEach((x, i) => tone(N(x + 3), i * 0.11, 0.35, { type: 'square', gain: 0.07, wet: true }));
+    [12, 16, 19, 24].forEach((x) => tone(N(x + 3), 0.48, 1.4, { type: 'triangle', gain: 0.1, attack: 0.04, wet: true }));
+    tone(N(-9), 0.48, 1.4, { type: 'sine', gain: 0.25 });
+    noise(0.48, 0.4, 0.06, 8000, 'highpass');
+  },
+  defeat: () => {
+    // slow falling minor line
+    [7, 3, 0, -2].forEach((x, i) => tone(N(x - 2), i * 0.22, 0.5, { type: 'triangle', gain: 0.12, wet: true }));
+    tone(N(-14), 0.66, 1.3, { type: 'sine', gain: 0.25, to: N(-17) });
   },
   paired: () => [0, 7, 12, 19].forEach((s, i) => tone(N(s + 3), i * 0.08, 0.5, { type: 'triangle', gain: 0.12, wet: true })),
 };

@@ -86,6 +86,25 @@ export function aramSession(): ChampSelectSession {
   };
 }
 
+/** Shaped like /lol-end-of-game/v1/eog-stats-block (trimmed; the real one has much more, incl. puuids). */
+export function eogBlock(win = true): Record<string, unknown> {
+  const p = (name: string, championId: number, championName: string, k: number, d: number, a: number) => ({
+    riotIdGameName: name, puuid: `SECRET-${name}`, summonerId: 123, championId, championName,
+    stats: { CHAMPIONS_KILLED: k, NUM_DEATHS: d, ASSISTS: a, WIN: win ? 1 : 0, LOSE: win ? 0 : 1 },
+  });
+  return {
+    gameId: 777, gameLength: 1234, gameMode: 'KIWI',
+    localPlayer: {
+      ...p('Me', 254, 'Vi', 12, 4, 9), puuid: 'SECRET-me',
+      stats: { CHAMPIONS_KILLED: 12, NUM_DEATHS: 4, ASSISTS: 9, MINIONS_KILLED: 41, NEUTRAL_MINIONS_KILLED: 2, GOLD_EARNED: 14200, TOTAL_DAMAGE_DEALT_TO_CHAMPIONS: 38123, LEVEL: 18, WIN: win ? 1 : 0, LOSE: win ? 0 : 1 },
+    },
+    teams: [
+      { isPlayerTeam: false, isWinningTeam: !win, players: [p('Enemy A', 157, 'Yasuo', 7, 10, 3), p('Enemy B', 777, 'Yone', 5, 8, 6)] },
+      { isPlayerTeam: true, isWinningTeam: win, players: [p('Me', 254, 'Vi', 12, 4, 9), p('Aspent', 37, 'Sona', 3, 5, 25)] },
+    ],
+  };
+}
+
 export class FakeLcu {
   readonly password = 'test-password';
   readonly requests: RecordedRequest[] = [];
@@ -94,6 +113,7 @@ export class FakeLcu {
   lobby: Record<string, unknown> | null = null;
   readyCheck: Record<string, unknown> | null = null;
   session: ChampSelectSession | null = null;
+  eog: Record<string, unknown> | null = null;
   pickable = [62, 64, 157, 412, 121];
   bannable = [62, 64, 157, 777, 412, 121];
   pages = [
@@ -253,6 +273,21 @@ export class FakeLcu {
           return send(200, this.pickable);
         case 'GET /lol-champ-select/v1/bannable-champion-ids':
           return send(200, this.bannable);
+        case 'GET /lol-end-of-game/v1/eog-stats-block':
+          return this.eog ? send(200, this.eog) : notFound();
+        case 'POST /lol-lobby/v2/play-again':
+          if (!['EndOfGame', 'PreEndOfGame', 'WaitingForStats'].includes(this.phase)) return send(400, { message: 'not after a game' });
+          this.phase = 'Lobby';
+          this.lobby ??= { gameConfig: { queueId: 2400 }, members: [{}], localMember: {}, canStartActivity: true };
+          return send(204);
+        case 'POST /lol-end-of-game/v1/state/dismiss-stats':
+          this.eog = null;
+          if (this.phase === 'EndOfGame' || this.phase === 'PreEndOfGame') this.phase = 'None';
+          return send(204);
+        case 'POST /lol-gameflow/v1/reconnect':
+          if (this.phase !== 'Reconnect') return send(400, { message: 'nothing to reconnect' });
+          this.phase = 'InProgress';
+          return send(204);
         case 'GET /lol-champ-select/v1/skin-carousel-skins': {
           const me = this.me();
           if (!me?.championId) return send(200, []);

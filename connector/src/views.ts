@@ -121,3 +121,57 @@ export async function champSelectView(raw: unknown, data: GameData): Promise<Cha
     canChooseSkin: s.allowSkinSelection !== false,
   };
 }
+
+// ---- end of game -------------------------------------------------------------------
+
+export interface EogPlayer {
+  name: string; championId: number; champion: string; kills: number; deaths: number; assists: number; me: boolean;
+}
+
+export interface EndOfGameView {
+  win: boolean | null;
+  gameLength: number; // seconds
+  gameMode: string;
+  me: (EogPlayer & { cs: number; gold: number; damage: number; level: number }) | null;
+  teams: { mine: boolean; win: boolean | null; players: EogPlayer[] }[];
+}
+
+/** Trims the client's end-of-game stats block to what the result screen shows (no ids that identify accounts). */
+export function endOfGameView(raw: unknown): EndOfGameView | null {
+  if (!isObj(raw)) return null;
+  const stat = (p: Obj, key: string) => num(isObj(p.stats) ? p.stats[key] : null) ?? 0;
+  const local = isObj(raw.localPlayer) ? raw.localPlayer : null;
+  const localChamp = local ? num(local.championId) ?? 0 : 0;
+  const localName = local ? str(local.riotIdGameName) ?? str(local.summonerName) ?? '' : '';
+  const player = (p: Obj): EogPlayer => {
+    const championId = num(p.championId) ?? 0;
+    const name = str(p.riotIdGameName) ?? str(p.summonerName) ?? '';
+    return {
+      name, championId, champion: str(p.championName) ?? '',
+      kills: stat(p, 'CHAMPIONS_KILLED'), deaths: stat(p, 'NUM_DEATHS'), assists: stat(p, 'ASSISTS'),
+      me: !!local && championId === localChamp && (!localName || name === localName),
+    };
+  };
+  const teams = (Array.isArray(raw.teams) ? raw.teams : []).filter(isObj).map((t) => ({
+    mine: t.isPlayerTeam === true,
+    win: typeof t.isWinningTeam === 'boolean' ? t.isWinningTeam : null,
+    players: (Array.isArray(t.players) ? t.players : []).filter(isObj).map(player),
+  }));
+  const myTeam = teams.find((t) => t.mine);
+  const win = myTeam?.win ?? (local ? (stat(local, 'WIN') ? true : stat(local, 'LOSE') ? false : null) : null);
+  return {
+    win,
+    gameLength: Math.max(0, Math.round(num(raw.gameLength) ?? 0)),
+    gameMode: str(raw.gameMode) ?? '',
+    me: local
+      ? {
+          ...player(local), me: true,
+          cs: stat(local, 'MINIONS_KILLED') + stat(local, 'NEUTRAL_MINIONS_KILLED'),
+          gold: stat(local, 'GOLD_EARNED'),
+          damage: stat(local, 'TOTAL_DAMAGE_DEALT_TO_CHAMPIONS'),
+          level: stat(local, 'LEVEL') || num(local.level) || 0,
+        }
+      : null,
+    teams: teams.sort((a, b) => Number(b.mine) - Number(a.mine)),
+  };
+}

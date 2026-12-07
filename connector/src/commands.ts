@@ -6,7 +6,7 @@ import { LcuError, type LcuClient } from './lcu.ts';
 import { GameData } from './gamedata.ts';
 import { benchIds, findMyAction, findMyPendingPick, type ChampSelectSession } from './champselect.ts';
 import {
-  champSelectView, lobbyView, readyCheckView, searchView,
+  champSelectView, endOfGameView, lobbyView, readyCheckView, searchView,
   type ChampSelectView, type LobbyView, type ReadyCheckView, type SearchView,
 } from './views.ts';
 
@@ -68,7 +68,11 @@ export type Command =
   | { type: 'reroll' }
   | { type: 'trade'; cellId: number; action: TradeAction }
   | { type: 'listSkins' }
-  | { type: 'setSkin'; skin: number };
+  | { type: 'setSkin'; skin: number }
+  | { type: 'endOfGame' }
+  | { type: 'playAgain' }
+  | { type: 'goHome' }
+  | { type: 'reconnect' };
 
 export type TradeAction = 'request' | 'accept' | 'decline' | 'cancel';
 const TRADE_ACTIONS: TradeAction[] = ['request', 'accept', 'decline', 'cancel'];
@@ -76,7 +80,7 @@ const TRADE_ACTIONS: TradeAction[] = ['request', 'accept', 'decline', 'cancel'];
 export const COMMAND_TYPES = [
   'state', 'createLobby', 'leaveLobby', 'setRoles', 'startSearch', 'cancelSearch', 'accept', 'decline',
   'pick', 'lockIn', 'ban', 'setSpells', 'listRunePages', 'setRunePage', 'listChampions', 'listSpells',
-  'benchSwap', 'reroll', 'trade', 'listSkins', 'setSkin',
+  'benchSwap', 'reroll', 'trade', 'listSkins', 'setSkin', 'endOfGame', 'playAgain', 'goHome', 'reconnect',
 ] as const;
 
 // ---- input checks ---------------------------------------------------------
@@ -131,6 +135,10 @@ export function parseCommand(input: unknown): Command {
     case 'listSpells':
     case 'reroll':
     case 'listSkins':
+    case 'endOfGame':
+    case 'playAgain':
+    case 'goHome':
+    case 'reconnect':
       return { type: o.type };
     case 'benchSwap':
       return { type: 'benchSwap', champion: nameOrId(o.champion, 'champion') };
@@ -179,6 +187,16 @@ async function requirePhase(client: LcuClient, allowed: string[], doing: string)
   const phase = await client.get<string>('/lol-gameflow/v1/gameflow-phase');
   if (!allowed.includes(phase)) {
     throw new CommandError(`Can't ${doing} now: the client is in "${phase}", not ${allowed.join(' or ')}`);
+  }
+}
+
+const END_PHASES = ['WaitingForStats', 'PreEndOfGame', 'EndOfGame'];
+
+async function ignore404(fn: () => Promise<unknown>): Promise<void> {
+  try {
+    await fn();
+  } catch (e) {
+    if (!(e instanceof LcuError && e.status === 404)) throw e;
   }
 }
 
@@ -343,6 +361,31 @@ export class Commands {
 
       case 'listSkins':
         return this.skins();
+
+      case 'endOfGame':
+        // null while the client is still waiting for the stats
+        return endOfGameView(await getOrNull(c, '/lol-end-of-game/v1/eog-stats-block'));
+
+      case 'playAgain':
+        await requirePhase(c, END_PHASES, 'play again');
+        await c.post('/lol-lobby/v2/play-again');
+        return { ok: true };
+
+      case 'goHome': {
+        // close the results and leave the post-game lobby, like the client's close button
+        await requirePhase(c, END_PHASES, 'close the results');
+        await ignore404(() => c.post('/lol-end-of-game/v1/state/dismiss-stats'));
+        // best effort: there may be no post-game lobby to leave
+        await c.delete('/lol-lobby/v2/lobby').catch((e: unknown) => {
+          if (!(e instanceof LcuError)) throw e;
+        });
+        return { ok: true };
+      }
+
+      case 'reconnect':
+        await requirePhase(c, ['Reconnect'], 'reconnect');
+        await c.post('/lol-gameflow/v1/reconnect');
+        return { ok: true };
 
       case 'setSkin': {
         const s = await session(c);

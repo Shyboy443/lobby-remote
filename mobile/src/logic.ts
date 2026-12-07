@@ -25,6 +25,22 @@ export interface ChampSelectView {
   canChooseSkin?: boolean;
 }
 
+export interface EogPlayer {
+  name: string; championId: number; champion: string; kills: number; deaths: number; assists: number; me: boolean;
+}
+export interface EndOfGame {
+  win: boolean | null;
+  gameLength: number;
+  gameMode: string;
+  me: (EogPlayer & { cs: number; gold: number; damage: number; level: number }) | null;
+  teams: { mine: boolean; win: boolean | null; players: EogPlayer[] }[];
+}
+
+/** 14200 -> "14.2k" */
+export function shortNumber(n: number): string {
+  return n >= 1000 ? `${(n / 1000).toFixed(n >= 100_000 ? 0 : 1)}k` : String(Math.round(n));
+}
+
 export type ConnStatus = 'unpaired' | 'connecting' | 'online' | 'offline';
 
 export interface AppState {

@@ -8,6 +8,7 @@ import { setSoundOn, soundOn } from '../sound.ts';
 import type { Remote } from '../useRemote.ts';
 import { HomeView, LobbyView, ReadyCheckView, SearchView } from './PhaseScreens.tsx';
 import { ChampSelectView } from './ChampSelectScreen.tsx';
+import { EndOfGameView, InGameView } from './EndScreens.tsx';
 
 function confirmUnpair(onYes: () => void) {
   const text = 'This phone will forget your PC. You will need the password to pair again.';
@@ -67,8 +68,16 @@ function PhaseBody({ state, remote }: { state: AppState; remote: Remote }) {
       return <ReadyCheckView state={state} remote={remote} />;
     case 'ChampSelect':
       return <Notice spinner title="Champ select" body="Loading…" />;
+    case 'GameStart':
+    case 'InProgress':
+    case 'Reconnect':
+      return <InGameView state={state} remote={remote} />;
+    case 'WaitingForStats':
+    case 'PreEndOfGame':
+    case 'EndOfGame':
+      return <EndOfGameView state={state} remote={remote} />;
     default:
-      return <Notice icon="🎮" title={PHASE_TEXT[state.phase] ?? state.phase} body="Nothing to do from the phone right now. GL HF!" />;
+      return <Notice icon="🎮" title={PHASE_TEXT[state.phase] ?? state.phase} spinner body="Waiting for the League client…" />;
   }
 }
 

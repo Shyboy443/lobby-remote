@@ -3,7 +3,7 @@
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { FakeLcu, aramSession, champSelectSession } from './fake-lcu.ts';
+import { FakeLcu, aramSession, champSelectSession, eogBlock } from './fake-lcu.ts';
 import { champSelectView } from '../src/views.ts';
 import { GameData } from '../src/gamedata.ts';
 import { LcuClient, LcuError } from '../src/lcu.ts';
@@ -233,6 +233,41 @@ test('ARAM: bench swap, reroll, trades and skins', async () => {
   await assert.rejects(cmds.run({ type: 'setSkin', skin: 121009 }), /don't own/);
   assert.deepEqual(await cmds.run({ type: 'setSkin', skin: 121005 }), { skin: 'Officer Skin' });
   assert.equal(fake.session.myTeam.find((m) => m.cellId === 4)?.selectedSkinId, 121005);
+});
+
+test('end of game: results without account ids, play again, home, reconnect', async () => {
+  // still waiting for stats: no result yet, but the buttons work
+  fake.phase = 'WaitingForStats';
+  assert.equal(await cmds.run({ type: 'endOfGame' }), null);
+
+  fake.phase = 'EndOfGame';
+  fake.eog = eogBlock(true);
+  const r = (await cmds.run({ type: 'endOfGame' })) as any;
+  assert.equal(r.win, true);
+  assert.equal(r.gameLength, 1234);
+  assert.deepEqual(r.me, {
+    name: 'Me', championId: 254, champion: 'Vi', kills: 12, deaths: 4, assists: 9, me: true, cs: 43, gold: 14200, damage: 38123, level: 18,
+  });
+  assert.equal(r.teams[0].mine, true, 'your team comes first');
+  assert.equal(r.teams[0].players.find((p: any) => p.me)?.champion, 'Vi');
+  assert.ok(!JSON.stringify(r).includes('SECRET'), 'no puuids / summoner ids');
+  assert.equal(((await cmds.run({ type: 'endOfGame' })) as any).win, true);
+  fake.eog = eogBlock(false);
+  assert.equal(((await cmds.run({ type: 'endOfGame' })) as any).win, false);
+
+  await cmds.run({ type: 'playAgain' });
+  assert.equal(fake.phase, 'Lobby');
+  await assert.rejects(cmds.run({ type: 'playAgain' }), /Can't play again now/);
+
+  fake.phase = 'EndOfGame';
+  fake.lobby = null; // no post-game lobby: leaving it is skipped quietly
+  await cmds.run({ type: 'goHome' });
+  assert.equal(fake.phase, 'None');
+
+  await assert.rejects(cmds.run({ type: 'reconnect' }), /Can't reconnect now/);
+  fake.phase = 'Reconnect';
+  await cmds.run({ type: 'reconnect' });
+  assert.equal(fake.phase, 'InProgress');
 });
 
 test('draft modes have no bench: ARAM commands refuse', async () => {

@@ -1,6 +1,6 @@
 // A pretend League client for working on the phone app without a real game.
 // It writes a lockfile for the connector and changes phase when you type:
-//   none | lobby | search | ready | champ | pick | aram | offer | game | quit
+//   none | lobby | search | ready | champ | pick | aram | offer | game | reconnect | stats | win | lose | quit
 //
 //   node scripts/demo-client.ts            (prints the lockfile path)
 //   LEAGUE_LOCKFILE=<that path> node src/cli.ts serve --relay ws://localhost:8787/ws
@@ -11,7 +11,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { FakeLcu, aramSession, champSelectSession } from '../test/fake-lcu.ts';
+import { FakeLcu, aramSession, champSelectSession, eogBlock } from '../test/fake-lcu.ts';
 
 const fake = new FakeLcu();
 await fake.listen();
@@ -19,9 +19,13 @@ const lockfile = path.join(os.tmpdir(), `league-remote-demo-${process.pid}.lockf
 fs.writeFileSync(lockfile, `LeagueClient:${process.pid}:${fake.port}:${fake.password}:http`);
 console.log(`demo client on port ${fake.port}`);
 console.log(`LEAGUE_LOCKFILE=${lockfile}`);
-console.log('type: none | lobby | search | ready | champ | pick | aram | offer | game | quit');
+console.log('type: none | lobby | search | ready | champ | pick | aram | offer | game | reconnect | stats | win | lose | quit');
 
-const pushPhase = () => fake.push('/lol-gameflow/v1/gameflow-phase', 'Update', fake.phase);
+let shownPhase = fake.phase;
+const pushPhase = () => {
+  shownPhase = fake.phase;
+  fake.push('/lol-gameflow/v1/gameflow-phase', 'Update', fake.phase);
+};
 
 /** Copies what actions say into the teams and bans, then tells the connector. */
 function syncChampSelect(): void {
@@ -49,7 +53,15 @@ function syncChampSelect(): void {
       fake.readyCheck = { ...fake.readyCheck, playerResponse: answer === 'accept' ? 'Accepted' : 'Declined' };
       fake.push('/lol-matchmaking/v1/ready-check', 'Update', fake.readyCheck);
     }
-    setTimeout(syncChampSelect, 20);
+    setTimeout(() => {
+      syncChampSelect();
+      // play again / close results / reconnect change the phase on their own
+      if (fake.phase !== shownPhase) {
+        shownPhase = fake.phase;
+        if (fake.lobby) fake.push('/lol-lobby/v2/lobby', 'Update', fake.lobby);
+        pushPhase();
+      }
+    }, 20);
   });
 });
 
@@ -109,6 +121,16 @@ function setPhase(word: string): void {
     case 'game':
       Object.assign(fake, { phase: 'InProgress', session: null, readyCheck: null });
       break;
+    case 'reconnect':
+      Object.assign(fake, { phase: 'Reconnect', session: null, readyCheck: null });
+      break;
+    case 'stats':
+      Object.assign(fake, { phase: 'WaitingForStats', session: null, eog: null });
+      break;
+    case 'win':
+    case 'lose':
+      Object.assign(fake, { phase: 'EndOfGame', session: null, eog: eogBlock(word === 'win') });
+      break;
     case 'quit':
       fake.close().finally(() => {
         fs.rmSync(lockfile, { force: true });
@@ -116,7 +138,7 @@ function setPhase(word: string): void {
       });
       return;
     default:
-      return console.log('type: none | lobby | search | ready | champ | pick | aram | offer | game | quit');
+      return console.log('type: none | lobby | search | ready | champ | pick | aram | offer | game | reconnect | stats | win | lose | quit');
   }
   pushPhase();
   syncChampSelect();

@@ -17,20 +17,24 @@ League client  <-- local API -->  connector (your PC)  <-- wss -->  relay (serve
 Each player runs this on **their own PC**, logged into **their own** League account. The phone controls
 whichever PC it pairs with, so never give your link and password to someone else.
 
-1. Download `LobbyRemote-windows.zip` from the [latest release](../../releases/latest) and unzip it
-   anywhere, for example to your Desktop. Node.js is inside the zip, so there is nothing to install.
+1. Download `LobbyRemote-windows.zip` from the [latest release](../../releases/latest). Right-click it,
+   choose **Extract All**, then open the extracted folder. Node.js is inside the zip, so there is nothing to install.
 2. Start League and log in.
 3. Double-click **`start.bat`**.
    - If Windows says "Windows protected your PC", click **More info**, then **Run anyway**.
-   - The first time, it asks you to choose a password (6-32 letters/digits). It remembers it after that.
-   - If the firewall asks about Node.js, click **Allow** (private network).
-4. The window prints a link like `http://192.168.1.6:8787/`. Your phone must be on the **same Wi-Fi** as your PC.
-   - **iPhone:** open the link in **Safari**, tap Share, then **Add to Home Screen**. Open **Lobby Remote**
+   - The first time, it asks you to choose a password (6-32 letters/numbers). It remembers it after that.
+   - If the firewall asks about Node.js, tick **Private networks** and click **Allow**.
+   - It puts a **Lobby Remote** shortcut on your desktop for next time.
+4. A page with a big **QR code** opens on your PC (the same QR code is also in the black window).
+   Put your phone on the **same Wi-Fi** as your PC and scan it with the phone camera.
+   - **iPhone:** it opens in **Safari**. Tap Share, then **Add to Home Screen**. Open **Lobby Remote**
      from the home screen and enter your password.
-   - **Android:** open the link in Chrome, tap the menu, then **Add to Home screen** (or **Install app**).
-5. Keep the `start.bat` window open while you play. Close it to stop.
+   - **Android:** in Chrome, tap the menu, then **Add to Home screen** (or **Install app**).
+5. Keep the black window open while you play. Close it to stop.
 
-From then on, double-click `start.bat` and open the app on your phone. It reconnects by itself.
+From then on, double-click **Lobby Remote** on your desktop and open the app on your phone. It reconnects by itself.
+Forgot the password? It is shown in the black window each time it starts. To pick a new one, double-click
+`change-password.bat` (then enter the new one on your phone).
 
 Modes: Ranked Solo/Duo, Ranked Flex, Normal Draft, Quickplay, ARAM, ARAM: Mayhem.
 
@@ -39,7 +43,9 @@ after opening the app (Safari only allows sound after a tap), and make sure the 
 Turn them off under the gear icon.
 
 **Not working?** Check that the phone is on the same Wi-Fi (not mobile data), that you allowed Node.js through
-the firewall, and that the `start.bat` window shows "League client found".
+the firewall, and that the black window shows "League client found". If port 8787 is taken by another program,
+run `set LR_PORT=8788` and then `start.bat` from a command prompt in the folder. The helper's log is in
+`%APPDATA%\league-remote\helper.log`.
 
 ## Setup (developers)
 Node 24+. From this folder:

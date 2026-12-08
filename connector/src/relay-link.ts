@@ -320,15 +320,19 @@ export function phoneRelayAddresses(
 ): string[] {
   const u = new URL(relayUrl);
   if (!['localhost', '127.0.0.1', '[::1]'].includes(u.hostname)) return [u.toString()];
-  const out: string[] = [];
-  for (const list of Object.values(interfaces)) {
+  // home Wi-Fi/Ethernet first; virtual adapters (WSL, Hyper-V, VirtualBox, VMware, VPNs) last
+  const virtual = /vEthernet|WSL|Hyper-V|VirtualBox|VMware|vboxnet|docker|br-|Tailscale|ZeroTier|VPN|TAP|Loopback/i;
+  const rank = (name: string, ip: string) =>
+    (virtual.test(name) ? 10 : 0) + (ip.startsWith('192.168.') ? 0 : ip.startsWith('10.') ? 1 : 2);
+  const found: { url: string; rank: number }[] = [];
+  for (const [name, list] of Object.entries(interfaces)) {
     for (const a of list ?? []) {
       const v4 = a.family === 'IPv4' || a.family === 4;
       if (!v4 || a.internal || !/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(a.address)) continue;
       const lan = new URL(u.toString());
       lan.hostname = a.address;
-      out.push(lan.toString());
+      found.push({ url: lan.toString(), rank: rank(name, a.address) });
     }
   }
-  return out;
+  return found.sort((x, y) => x.rank - y.rank).map((f) => f.url);
 }

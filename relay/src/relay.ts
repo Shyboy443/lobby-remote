@@ -358,7 +358,16 @@ export async function startRelay(opts: RelayOptions = {}): Promise<Relay> {
     }
   }, opts.heartbeatMs ?? 30_000);
 
-  await new Promise<void>((resolve) => server.listen(opts.port ?? 0, opts.host ?? '0.0.0.0', resolve));
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject); // e.g. EADDRINUSE: the port is taken
+    server.listen(opts.port ?? 0, opts.host ?? '0.0.0.0', () => {
+      server.off('error', reject);
+      resolve();
+    });
+  }).catch((e) => {
+    clearInterval(heartbeat);
+    throw e;
+  });
   const port = (server.address() as AddressInfo).port;
   log(`relay listening on ${port}`);
 

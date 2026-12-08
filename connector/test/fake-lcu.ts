@@ -376,6 +376,24 @@ export class FakeLcu {
           if (!me?.championId) return send(200, []);
           const id = me.championId;
           const path = (n: number) => `/lol-game-data/assets/ASSETS/Characters/X/Skins/Skin${n}/Images/x_splash_tile_${n}.jpg`;
+          if (id === 40) {
+            // Janna with her real skins and chromas (art loads from CommunityDragon), for demos
+            const art = (n: number) =>
+              `/lol-game-data/assets/ASSETS/Characters/Janna/Skins/${n ? `Skin${String(n).padStart(2, '0')}` : 'Base'}/Images/janna_splash_tile_${n}.jpg`;
+            const skin = (n: number, name: string, unlocked: boolean, chromas: [string, string][] = []) => ({
+              id: 40000 + n, name, unlocked, disabled: false, tilePath: art(n), splashPath: art(n),
+              childSkins: chromas.map(([c, color], i) => ({
+                id: 40000 + n * 100 + i, name: `${name} (${c})`, unlocked: i < 2, disabled: false, colors: [color, color], splashPath: art(n),
+              })),
+            });
+            return send(200, [
+              skin(0, 'default', true),
+              skin(27, 'Battle Queen Janna', true, [['Ruby', '#D33528'], ['Aquamarine', '#6ABBEE'], ['Amethyst', '#9C68D7'], ['Pearl', '#ECF9F8']]),
+              skin(36, 'Crystal Rose Janna', true, [['Sapphire', '#2756CE'], ['Rose Quartz', '#E58BA5'], ['Emerald', '#2DA130']]),
+              skin(7, 'Star Guardian Janna', true),
+              skin(45, 'Cyber Halo Janna', false),
+            ]);
+          }
           return send(200, [
             { id: id * 1000, name: 'default', unlocked: true, disabled: false, tilePath: path(0), splashPath: path(0) },
             {

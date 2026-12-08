@@ -58,7 +58,7 @@ jobs:
           cp -r relay/src relay/package.json $out/relay/
           cp -r shared $out/
           cp -r mobile/dist $out/mobile/
-          cp -r node_modules package.json package-lock.json start.bat README.md $out/
+          cp -r node_modules package.json package-lock.json start.bat change-password.bat lobby-remote.ico README.md $out/
           (cd pkg && zip -qr ../LobbyRemote-windows.zip LobbyRemote)
           ls -lh LobbyRemote-windows.zip
 
@@ -71,5 +71,5 @@ jobs:
             gh release upload "$TAG" LobbyRemote-windows.zip --clobber
           else
             gh release create "$TAG" LobbyRemote-windows.zip --title "Lobby Remote $TAG" \
-              --notes "Download LobbyRemote-windows.zip, unzip it, start League, double-click start.bat. See the README."
+              --notes "Download LobbyRemote-windows.zip, unzip it, start League, double-click start.bat and scan the QR code with your phone. See the README."
           fi

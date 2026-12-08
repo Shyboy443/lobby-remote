@@ -10,6 +10,8 @@ import { networkInterfaces } from 'node:os';
 import path from 'node:path';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { RelayLink, defaultTokenFile, phoneRelayAddresses, type DeviceEntry } from './relay-link.ts';
+import { spawn } from 'node:child_process';
+import { setupPage, terminalQr } from './qr.ts';
 
 const HELP = `League Remote connector (phase 1)
 
@@ -32,6 +34,8 @@ Usage: node src/cli.ts <command> [args]
                                link this PC to the relay so paired phones can control it;
                                a password lets phones pair with it (remembered for next time)
                                (or set RELAY_URL); shows a pairing code
+                               --open-setup  also open a page on the PC with a QR code for the
+                               phone while no phone is paired yet (start.bat uses this)
 `;
 
 function print(v: unknown): void {
@@ -135,60 +139,95 @@ function serve(args: string[]): void {
 
   const conn = new Connector();
   const link = new RelayLink({ url, connector: conn, password });
-  conn.on('connected', (c: LcuClient) => say(`League client found (port ${c.creds.port})`));
-  conn.on('disconnected', () => say('League client closed, waiting for it'));
-  conn.on('error', (e: Error) => say(`client error: ${e.message}`));
+  const openSetup = args.includes('--open-setup');
+  const where = phoneRelayAddresses(url, networkInterfaces());
+  // the relay also serves the app: the same address over http(s), without /ws
+  const phoneLink = where.length ? where[0].replace(/^ws/, 'http').replace(/\/ws$/, '/') : null;
+
+  console.log('Waiting for League: start the League client and log in.');
+  conn.on('connected', () => say('League client found. Ready.'));
+  conn.on('disconnected', () => say('League client closed. Waiting for it to start again...'));
+  conn.on('error', (e: Error) => say(`League client problem: ${e.message}`));
+
   let shownWhere = false;
   const showWhere = () => {
     if (shownWhere) return;
     shownWhere = true;
-    const where = phoneRelayAddresses(url, networkInterfaces());
-    // the relay also serves the app: the same address over http(s), without /ws
-    const page = (u: string) => u.replace(/^ws/, 'http').replace(/\/ws$/, '/');
-    if (where.length) say(`On your phone, open ${where.map(page).join('  or  ')}`);
-    else say('This relay is on localhost: the phone cannot reach it. Use the network address of your PC instead.');
-    if (where.length && where[0] !== url && /^ws:/.test(url)) {
-      console.log('   (phone and PC must be on the same Wi-Fi; allow Node.js through the Windows firewall if asked)');
+    if (!phoneLink) {
+      say('This PC is not on a home network (no Wi-Fi or Ethernet address found), so the phone cannot reach it.');
+      return;
+    }
+    console.log('');
+    console.log('  ===== CONNECT YOUR PHONE =====');
+    console.log('  1. Put your phone on the same Wi-Fi as this PC.');
+    console.log('  2. Scan this QR code with the phone camera:');
+    console.log('');
+    console.log(terminalQr(phoneLink).replace(/^/gm, '     '));
+    console.log('');
+    console.log(`     or type this in the phone browser:  ${phoneLink}`);
+    console.log('  3. iPhone: Safari > Share > Add to Home Screen.   Android: Chrome menu > Add to Home screen.');
+    console.log('  4. Open Lobby Remote from the home screen and enter your password.');
+    console.log('  ==============================');
+    console.log('');
+  };
+  let pageOpened = false;
+  const openSetupPage = () => {
+    if (!openSetup || pageOpened || !phoneLink || process.platform !== 'win32') return;
+    pageOpened = true;
+    try {
+      const file = path.join(path.dirname(defaultTokenFile()), 'connect-your-phone.html');
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, setupPage(phoneLink));
+      spawn('explorer.exe', [file], { detached: true, stdio: 'ignore' }).unref();
+      say('Opened a page with a big QR code for your phone.');
+    } catch {
+      // the QR code in this window still works
     }
   };
   link.on('ready', () => {
-    say(`connected to relay ${url}`);
     showWhere();
     link.requestDevices();
   });
-  link.on('passwordSet', () => say(`Phones can pair with the password: ${password}   (change: serve --password <new>, remove: --password off)`));
-  link.on('offline', () => say('relay connection lost, retrying...'));
-  link.on('error', (e: Error) => say(`relay: ${e.message}`));
+  link.on('passwordSet', () => say(`Your phone password is: ${password}`));
+  link.on('offline', () => say('Lost the connection to the helper. Reconnecting...'));
+  link.on('error', (e: Error) => say(`Helper problem: ${e.message}`));
   link.on('stopped', (reason: string) => {
-    say(`stopped: ${reason}`);
+    say(`Stopped: ${reason}`);
     process.exit(1);
   });
   let askedForCode = false;
+  let listIds = false;
   link.on('devices', (list: DeviceEntry[]) => {
     if (!list.length) {
-      say('No phones paired yet.');
+      say('No phone connected yet. Follow the steps above.');
+      openSetupPage();
       if (!askedForCode && !password) link.requestPairCode();
       askedForCode = true;
       return;
     }
-    say(`Paired phones (${list.length}):`);
-    for (const d of list) console.log(`   ${d.id}  ${d.name}${d.online ? '  (online)' : ''}`);
+    const online = list.filter((d) => d.online).length;
+    say(`Phones set up: ${list.map((d) => d.name).join(', ')}${online ? ` (${online} connected now)` : ''}`);
+    if (listIds) for (const d of list) console.log(`   ${d.id}  ${d.name}${d.online ? '  (online)' : ''}`);
+    listIds = false;
   });
   link.on('pairCode', (code: string, expiresAt: number) => {
     const mins = Math.round((expiresAt - Date.now()) / 60_000);
     say(`Pairing code: ${code}   (enter it on your phone; valid ${mins} min, works once)`);
   });
-  link.on('paired', (_id: string, name: string) => say(`Phone paired: ${name}`));
-  link.on('command', (type: string, ok: boolean, error?: string) => say(`phone: ${type} ${ok ? 'ok' : `failed (${error})`}`));
+  link.on('paired', (_id: string, name: string) => say(`Phone connected: ${name}. You're all set!`));
+  link.on('command', (type: string, ok: boolean, error?: string) => say(ok ? `Phone: ${type}` : `Phone: ${type} did not work (${error})`));
 
-  console.log('Type: code (new pairing code), devices, revoke <id>, quit');
+  console.log("Keep this window open while you play. Close it to stop. (Advanced: type 'devices', 'revoke <id>', 'code' or 'quit'.)");
   process.stdin.setEncoding('utf8');
   process.stdin.on('data', (chunk: string) => {
     for (const line of chunk.split(/\r?\n/)) {
       const [word, arg] = line.trim().split(/\s+/);
       if (!word) continue;
       if (word === 'code') link.requestPairCode();
-      else if (word === 'devices') link.requestDevices();
+      else if (word === 'devices') {
+        listIds = true;
+        link.requestDevices();
+      }
       else if (word === 'revoke' && arg) link.revoke(arg);
       else if (word === 'quit' || word === 'exit') process.emit('SIGINT');
       else console.log('Commands: code, devices, revoke <id>, quit');
